@@ -1,0 +1,15 @@
+stats|uptime|active|sessions|presses|completed|accuracy|total|session|metro|visual|chord|accomp|recordings|today|unknown|allnotes
+Statistics|App open|Active playing|Sessions|Notes played|Completed|Accuracy|All time|This session|Metronome|Visualizer|Chord|Accompaniment|Recordings|Today|Unknown|All notes
+Estadísticas|Aplicación abierta|Tiempo tocando|Sesiones|Notas tocadas|Completados|Precisión|Total|Esta sesión|Metrónomo|Visualizador|Acorde|Acompañamiento|Grabaciones|Hoy|Desconocida|Todas las notas
+Statistiques|Appli ouverte|Jeu actif|Sessions|Notes jouées|Terminés|Précision|Total|Cette session|Métronome|Visualiseur|Accord|Accompagnement|Enregistrements|Aujourd’hui|Inconnue|Toutes les notes
+İstatistikler|Uygulama açık|Aktif çalma|Oturumlar|Çalınan nota|Tamamlanan|İsabet|Tüm zamanlar|Bu oturum|Metronom|Görselleştirici|Akor|Eşlik|Kayıtlar|Bugün|Bilinmiyor|Tüm notalar
+Statistika|Açıq qalma vaxtı|Aktiv ifa|Sessiyalar|İfa olunan notlar|Tamamlanan|Dəqiqlik|Cəmi|Bu sessiya|Metronom|Vizualizator|Akkord|Müşayiət|Yazılar|Bu gün|Naməlum|Bütün notlar
+Statistik|App geöffnet|Spielzeit|Sitzungen|Gespielte Noten|Abgeschlossen|Genauigkeit|Gesamt|Diese Sitzung|Metronom|Visualisierung|Akkord|Begleitung|Aufnahmen|Heute|Unbekannt|Alle Noten
+Estatísticas|Aplicativo aberto|Tempo tocando|Sessões|Notas tocadas|Concluídos|Precisão|Total|Esta sessão|Metrônomo|Visualizador|Acorde|Acompanhamento|Gravações|Hoje|Desconhecida|Todas as notas
+Statistiche|App aperta|Tempo suonato|Sessioni|Note suonate|Completati|Precisione|Totale|Questa sessione|Metronomo|Visualizzatore|Accordo|Accompagnamento|Registrazioni|Oggi|Sconosciuta|Tutte le note
+Статистика|Время в приложении|Время игры|Сеансы|Сыграно нот|Завершено|Точность|Всего|Этот сеанс|Метроном|Визуализация|Аккорд|Аккомпанемент|Записи|Сегодня|Неизвестно|Все ноты
+الإحصائيات|وقت فتح التطبيق|العزف النشط|الجلسات|النغمات المعزوفة|المكتمل|الدقة|الإجمالي|هذه الجلسة|المترونوم|العرض المرئي|التآلف|المصاحبة|التسجيلات|اليوم|غير معروف|كل النغمات
+आँकड़े|ऐप खुला|सक्रिय वादन|सत्र|बजाए स्वर|पूर्ण|सटीकता|कुल|यह सत्र|मेट्रोनोम|दृश्य मोड|कॉर्ड|संगत|रिकॉर्डिंग|आज|अज्ञात|सभी स्वर
+统计|应用开启时间|演奏时间|使用次数|演奏音符|已完成|准确率|累计|本次|节拍器|可视化|和弦|伴奏|录音|今天|未知|全部音符
+統計|起動時間|演奏時間|セッション|演奏した音符|完了数|正確さ|累計|今回|メトロノーム|ビジュアライザー|コード|伴奏|録音|今日|不明|すべての音符
+통계|실행 시간|연주 시간|세션|연주한 음표|완료|정확도|전체|이번 세션|메트로놈|시각화|코드|반주|녹음|오늘|알 수 없음|모든 음표

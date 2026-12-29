@@ -1,0 +1,14 @@
+Major|Natural minor|Harmonic minor|Melodic minor|Dorian|Phrygian|Lydian|Mixolydian|Locrian|Major pentatonic|Minor pentatonic|Blues|Chromatic|Whole tone|Diminished ½–1|Diminished 1–½
+Mayor|Menor natural|Menor armónica|Menor melódica|Dórica|Frigia|Lidia|Mixolidia|Locria|Pentatónica mayor|Pentatónica menor|Blues|Cromática|Tonos enteros|Disminuida ½–1|Disminuida 1–½
+Majeure|Mineure naturelle|Mineure harmonique|Mineure mélodique|Dorien|Phrygien|Lydien|Mixolydien|Locrien|Pentatonique majeure|Pentatonique mineure|Blues|Chromatique|Par tons|Diminuée ½–1|Diminuée 1–½
+Majör|Doğal minör|Armonik minör|Melodik minör|Doryen|Frigyen|Lidyen|Miksolidyen|Lokriyen|Majör pentatonik|Minör pentatonik|Blues|Kromatik|Tam ton|Eksiltilmiş ½–1|Eksiltilmiş 1–½
+Major|Təbii minor|Harmonik minor|Melodik minor|Dori|Frigi|Lidi|Miksolidi|Lokri|Major pentatonika|Minor pentatonika|Blüz|Xromatik|Tam ton|Əskildilmiş ½–1|Əskildilmiş 1–½
+Dur|Natürlich Moll|Harmonisch Moll|Melodisch Moll|Dorisch|Phrygisch|Lydisch|Mixolydisch|Lokrisch|Dur-Pentatonik|Moll-Pentatonik|Blues|Chromatisch|Ganzton|Halbton–Ganzton|Ganzton–Halbton
+Maior|Menor natural|Menor harmônica|Menor melódica|Dórica|Frígia|Lídia|Mixolídia|Lócria|Pentatônica maior|Pentatônica menor|Blues|Cromática|Tons inteiros|Diminuta ½–1|Diminuta 1–½
+Maggiore|Minore naturale|Minore armonica|Minore melodica|Dorica|Frigia|Lidia|Misolidia|Locria|Pentatonica maggiore|Pentatonica minore|Blues|Cromatica|Toni interi|Diminuita ½–1|Diminuita 1–½
+Мажор|Натуральный минор|Гармонический минор|Мелодический минор|Дорийский|Фригийский|Лидийский|Миксолидийский|Локрийский|Мажорная пентатоника|Минорная пентатоника|Блюзовая|Хроматическая|Целотонная|Уменьшённая ½–1|Уменьшённая 1–½
+كبير|صغير طبيعي|صغير هارموني|صغير لحني|دوريان|فريجيان|ليديان|ميكسوليديان|لوكريان|خماسي كبير|خماسي صغير|بلوز|كروماتي|نغمات كاملة|ناقص ½–1|ناقص 1–½
+मेजर|प्राकृतिक माइनर|हार्मोनिक माइनर|मेलोडिक माइनर|डोरियन|फ्रिजियन|लिडियन|मिक्सोलिडियन|लोक्रियन|मेजर पेंटाटोनिक|माइनर पेंटाटोनिक|ब्लूज़|क्रोमैटिक|पूर्ण स्वर|डिमिनिश्ड ½–1|डिमिनिश्ड 1–½
+大调|自然小调|和声小调|旋律小调|多利亚|弗里几亚|利底亚|混合利底亚|洛克里亚|大调五声音阶|小调五声音阶|蓝调|半音阶|全音阶|减音阶 半全|减音阶 全半
+長音階|自然短音階|和声短音階|旋律短音階|ドリアン|フリジアン|リディアン|ミクソリディアン|ロクリアン|メジャーペンタトニック|マイナーペンタトニック|ブルース|半音階|全音音階|減音階 半全|減音階 全半
+장음계|자연 단음계|화성 단음계|가락 단음계|도리안|프리지안|리디안|믹솔리디안|로크리안|장조 오음계|단조 오음계|블루스|반음계|온음계|감음계 반온|감음계 온반

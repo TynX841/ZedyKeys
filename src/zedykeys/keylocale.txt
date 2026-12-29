@@ -1,0 +1,15 @@
+keychange|fromkey|tokey|major|minor|exportmidi|exported
+Key|From|To|Major|Minor|Export MIDI|MIDI exported
+Tonalidad|Desde|Hasta|Mayor|Menor|Exportar MIDI|MIDI exportado
+Tonalité|De|Vers|Majeur|Mineur|Exporter MIDI|MIDI exporté
+Tonalite|Kaynak|Hedef|Majör|Minör|MIDI dışa aktar|MIDI dışa aktarıldı
+Tonallıq|Mənbə|Hədəf|Major|Minor|MIDI ixrac et|MIDI ixrac edildi
+Tonart|Von|Nach|Dur|Moll|MIDI exportieren|MIDI exportiert
+Tonalidade|De|Para|Maior|Menor|Exportar MIDI|MIDI exportado
+Tonalità|Da|A|Maggiore|Minore|Esporta MIDI|MIDI esportato
+Тональность|Из|В|Мажор|Минор|Экспорт MIDI|MIDI экспортирован
+المقام|من|إلى|كبير|صغير|تصدير MIDI|تم تصدير MIDI
+स्वरमान|से|तक|मेजर|माइनर|MIDI निर्यात|MIDI निर्यात हुआ
+调性|原调|目标调|大调|小调|导出 MIDI|MIDI 已导出
+調|変換元|変換先|長調|短調|MIDI 書き出し|MIDI 書き出し完了
+조성|원래 조|목표 조|장조|단조|MIDI 내보내기|MIDI 내보내기 완료

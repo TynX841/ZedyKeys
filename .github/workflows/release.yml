@@ -1,0 +1,114 @@
+name: Release packages
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          version=$(awk '/^Version:/{print $2}' packaging/deb/DEBIAN/control)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Expected v$version"; exit 1; }
+          fi
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+  portable:
+    needs: version
+    uses: ./.github/workflows/windows.yml
+  windows:
+    needs: portable
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ZedyKeys-Windows-x64
+          path: payload
+      - name: Build and verify Windows installer
+        shell: pwsh
+        run: ./packaging/windows/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release/*
+          if-no-files-found: error
+  linux:
+    needs: version
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv python3-dev python3-pyqt5 libqt5svg5 libfluidsynth3 timgm6mb-soundfont qt5-image-formats-plugins rpm rpm2cpio cpio squashfs-tools libxcb-xinerama0 libxkbcommon-x11-0
+          /usr/bin/python3 -m venv .venv
+          .venv/bin/python -m pip install 'pyinstaller>=6.11,<7' PyQt5==5.15.11
+      - run: make test
+      - run: python3 packaging/test_assets.py
+      - name: Build and test Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source .venv/bin/activate
+          bash packaging/linux/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release/*
+          if-no-files-found: error
+  draft:
+    needs: [version, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+      - name: Verify package set and create checksums
+        working-directory: release
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          python3 ../packaging/check_assets.py "$VERSION"
+          sha256sum ZedyKeys-* > ../SHA256SUMS.txt
+          sha256sum --check ../SHA256SUMS.txt
+          {
+            cat ../docs/release-notes.md
+            echo
+            echo '<details><summary>SHA-256</summary>'
+            echo
+            echo '```'
+            cat ../SHA256SUMS.txt
+            echo '```'
+            echo
+            echo '</details>'
+          } > ../release-body.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-verified
+          path: release/
+      - name: Create draft for tagged builds only
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+            --title "ZedyKeys $GITHUB_REF_NAME" --notes-file release-body.md release/*.exe release/*.AppImage release/*.deb release/*.rpm

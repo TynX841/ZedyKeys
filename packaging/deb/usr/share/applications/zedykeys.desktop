@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ZedyKeys
+Exec=zedykeys %f
+Icon=zedykeys
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+MimeType=audio/midi;audio/x-midi;
+StartupNotify=false

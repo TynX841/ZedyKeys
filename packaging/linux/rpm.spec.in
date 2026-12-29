@@ -1,0 +1,25 @@
+Name: zedykeys
+Version: @VERSION@
+Release: 1
+Summary: ZedyKeys piano practice and MIDI visualization
+License: LicenseRef-ZedyKeys
+URL: https://github.com/TynX841/ZedyKeys
+AutoReqProv: no
+Requires: glibc >= 2.35
+Requires: libX11
+Requires: libxcb
+%global __os_install_post %{nil}
+%global debug_package %{nil}
+
+%description
+Piano practice with MIDI recording, visual playback and ear training.
+
+%install
+mkdir -p "%{buildroot}"
+cp -a "%{payload}/." "%{buildroot}/"
+
+%files
+/opt/ZedyKeys
+/usr/bin/zedykeys
+/usr/share/applications/zedykeys.desktop
+/usr/share/pixmaps/zedykeys.svg

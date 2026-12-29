@@ -1,0 +1,10 @@
+Package: zedykeys
+Version: 0.9.6
+Architecture: all
+Section: sound
+Priority: optional
+Depends: python3 (>= 3.8), python3-pyqt5, libqt5svg5, libfluidsynth3, timgm6mb-soundfont, qt5-image-formats-plugins
+Recommends: fonts-noto-core, fonts-noto-cjk
+Maintainer: ZedyKeys <dev@zedykeys.invalid>
+Description: Native piano practice studio for Linux
+ Piano roll, practice exercises, MIDI input and playback with Qt and FluidSynth.

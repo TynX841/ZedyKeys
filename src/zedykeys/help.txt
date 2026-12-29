@@ -1,0 +1,15 @@
+help|ask|findsf
+Help|Any questions? Ask me!|You can find a ready-to-use SF2 file here.
+Ayuda|¿Tienes preguntas? ¡Escríbeme!|Aquí puedes encontrar un archivo SF2 listo para usar.
+Aide|Des questions ? Écris-moi !|Tu trouveras ici un fichier SF2 prêt à l’emploi.
+Yardım|Merak ettiğin bir şey var mı? Bana sor!|Burada kullanıma hazır bir SF2 dosyası bulabilirsin.
+Kömək|Sualın var? Mənə yaz!|Burada istifadəyə hazır SF2 faylı tapa bilərsən.
+Hilfe|Noch Fragen? Schreib mir!|Hier findest du eine sofort nutzbare SF2-Datei.
+Ajuda|Tem dúvidas? Fale comigo!|Aqui você encontra um arquivo SF2 pronto para usar.
+Aiuto|Hai domande? Scrivimi!|Qui puoi trovare un file SF2 pronto all’uso.
+Помощь|Есть вопросы? Напиши мне!|Здесь можно найти готовый к использованию файл SF2.
+المساعدة|لديك أسئلة؟ راسلني!|يمكنك العثور هنا على ملف SF2 جاهز للاستخدام.
+सहायता|कोई सवाल है? मुझसे पूछें!|यहाँ आपको इस्तेमाल के लिए तैयार SF2 फ़ाइल मिल सकती है।
+帮助|有问题吗？来问我吧！|你可以在这里找到可直接使用的 SF2 文件。
+ヘルプ|質問があれば、気軽に聞いてください！|すぐに使える SF2 ファイルはこちらにあります。
+도움말|궁금한 점이 있나요? 저에게 물어보세요!|여기에서 바로 사용할 수 있는 SF2 파일을 찾을 수 있어요.

@@ -1,4 +1,8 @@
-# ZedyKeys 0.9.6
+# ZedyKeys 1.0.0
+
+ZedyKeys kaynak kodu [GPL-3.0-or-later](../LICENSE) lisansıyla açık kaynak ve ücretsizdir. Lisans koşullarına uyarak kullanabilir, değiştirebilir ve paylaşabilirsin. Üçüncü taraf bileşenler kendi lisanslarına tabidir.
+
+**Ses ayarları:** Ayarlar → Ses bölümünden limiter, otomatik ses dengeleme, bas/orta/tiz/parlaklık, koro ayarlarını değiştirebilirsin. Çıtırtı varsa Kararlı tampon profilini dene. Çıkış göstergesindeki uyarı sık yanıyorsa ses seviyesini biraz azalt.
 
 ## Hazır kurulum
 
@@ -6,20 +10,20 @@
 
 ## Windows 10 ve 11 (x64)
 
-ZIP dosyasını tamamen çıkar. Python 3.11 (64 bit) ve Python Launcher kuruluysa ana klasördeki Start-Windows.cmd dosyasını çalıştır. İlk açılışta internet gerekir. Paketler proje klasöründeki .venv içine kurulur. FluidSynth GitHub sürümünden indirilir. Ayarlar ve istatistikler %APPDATA%\zedykeys altında tutulur.
+ZIP dosyasını tamamen çıkar. Python 3.11 (64 bit) ve Python Launcher kuruluysa ana klasördeki Start-Windows.cmd dosyasını çalıştır. İlk açılışta internet gerekir. Paketler proje klasöründeki .venv içine kurulur. Zedy Audio Engine yerelde C++ ile derlenir. Visual Studio C++ Build Tools gerekir. Ayarlar ve istatistikler %APPDATA%\zedykeys altında tutulur.
 
 Taşınabilir Windows sürümü için packaging\windows\build.cmd dosyasını çalıştır. dist\ZedyKeys klasörünün tamamını kopyala. GitHub Actions içindeki Windows portable iş akışı da aynı paketi oluşturur. Paketi tamamen çıkarıp ZedyKeys.exe dosyasını aç.
 
 ## Linux
 
-Linux Mint 21/22 için Python 3, Qt 5 ve FluidSynth kullanan masaüstü sürümü. Program tarayıcı gerektirmez. Bu klasördeki komutları projenin ana dizininde çalıştırabilirsin.
+Linux Mint 21/22 için Python 3, Qt 5 ve Zedy Audio Engine kullanan masaüstü sürümü. Program tarayıcı gerektirmez. Bu klasördeki komutları projenin ana dizininde çalıştırabilirsin.
 
 ## Derleme ve kurulum
 
 ```sh
 make test
 make deb
-sudo apt install ./dist/ZedyKeys-0.9.6.deb
+sudo apt install ./dist/ZedyKeys-1.0.0.deb
 zedykeys
 ```
 
@@ -47,7 +51,11 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH=src/zedykeys /usr/bin/python3 -B tests/test
 
 Ana menüden Live MIDI veya Canlı MIDI seç. Bu ekran serbest çalma modunu da içerir. Tek bir kullanılabilir donanım girişi varsa otomatik bağlantı denenir. Giriş listesinden elle seçim yapabilirsin. Kapalı seçimi otomatik bağlantıyı kapatır. Pedal CC64 ve tuş şiddeti desteklenir. Ses iki kez duyulursa piyanonun kendi sesini kısabilirsin.
 
-Kaydet ile başla, Kütüphaneye ekle ile bitir. Kütüphane üzerinden dinle veya pratik yap. Kayıtlar ~/ZedyKeys/Recordings dizinine tarih ve saatle .mid olarak yazılır. Bu özellik ses dosyası oluşturmaz.
+Kaydet ile başla, Kütüphaneye ekle ile bitir. Kütüphane üzerinden dinle veya pratik yap. Kayıtlar ~/ZedyKeys/Recordings dizinine tarih ve saatle .mid olarak yazılır. MIDI dosyasına ek olarak MP4 dışa aktarımı FFmpeg ile yapılabilir. DEB dışında FFmpeg sistemde kurulu ve PATH üzerinde olmalıdır.
+
+QWERTY seçeneği ayarlardan etkinleştirilir: Default, Phrygian Dominant, Minor ve %WOHW düzenleri vardır. Space pedalında basılı tutma ve aç/kapat modları bulunur. Klavye testinde donanımsal rollover sınırlarını kontrol edebilirsin. Sheet defteri yerelde kaydedilir. Multiplayer için altı haneli oda kodu, renk ve sohbet kullanılabilir; uzak ağ bağlantıları NAT ve sinyalleşme hizmetine bağlıdır.
+
+Salamander Grand Piano V3 isteğe bağlıdır: [SF2 indirme sayfası](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html). Yaklaşık 296 MiB sıkıştırılmış arşiv, 1,27 GB açılmış dosya. Varsayılan TimGM6mb daha hafiftir. [Lisanslar](licensing.md).
 
 Varsayılan olarak nota adları açıktır. Görünüm içindeki Nota adları kutusuyla görünürlüğü ayarlayabilirsin. Çok sık tekrarlarda daha geniş bir görüntü için düşme hızını yükselt.
 
@@ -76,7 +84,7 @@ Canlı MIDI ekranında nota çubuğu ve tuş ışığı fiziksel tuş bırakıld
 
 ## 0.8.0
 Export MIDI is enabled for imported MIDI and saved MIDI recordings. It uses the original SMF bytes and the same pitch mapping as playback; preserves track/channel, delta ticks, velocity, controllers, tempo and percussion. Running status is expanded; key signatures are transposed, or inserted when absent. Reset export is byte-identical. Existing output paths are refused. Built-in exercises are not exportable via this control. Run `PYTHONPATH=src/zedykeys python3 tests/export_test.py`.
-UI: refined controls, fixed hover geometry, eased page fade, cached keyboard geometry, deduplicated chord/time updates and bounded particles. Qt raster rendering remains; GPU acceleration and actual FPS/RAM/CPU measurements are not verified. Qt and FluidSynth GUI regression tests require the target dependencies.
+UI: refined controls, fixed hover geometry, eased page fade, cached keyboard geometry, deduplicated chord/time updates and bounded particles. Qt raster rendering remains; GPU acceleration and actual FPS/RAM/CPU measurements are not verified. Qt and Zedy Audio Engine GUI regression tests require the target dependencies.
 
 ## 0.9.0
 Redesigned home and Academy navigation, tactile controls and transport surfaces. Removed full-page opacity compositing on home and Academy. No engine changes. Qt runtime verification pending.

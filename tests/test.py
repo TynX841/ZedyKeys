@@ -19,11 +19,9 @@ shot('main')
 s=p.audio
 assert s
 s.on(s.s,0,60,90)
-buf=(C.c_short*8192)()
-render=s.lib.fluid_synth_write_s16
-render.argtypes=[C.c_void_p,C.c_int,C.c_void_p,C.c_int,C.c_int,C.c_void_p,C.c_int,C.c_int]
-assert render(s.s,4096,buf,0,2,buf,1,2)==0 and max(buf)>0
-print('Audio peak',max(buf))
+left=(C.c_float*4096)();right=(C.c_float*4096)()
+assert s.render_block(4096,left,right)==0 and max(left)>0
+print('Audio peak',max(left))
 for i in range(14):
     assert len(strings[i])==73 and len(scalenames[i])==16
     p.language(i);p.settings();app.processEvents()
@@ -88,7 +86,7 @@ with patch.object(p,'devices',return_value=[node]),patch.object(os,'open',side_e
         def send(*events):
             os.write(writer,bytes(events));wait_until(lambda:not io_select.select([reader],[],[],0)[0]);QTest.qWait(30)
         send(176,64,127,144,60,95,60,0)
-        assert not p.strikes and (0,60) in p.sustained and off.call_count==0
+        assert not p.strikes and (0,60) in p.sustained and off.call_count==1
         send(144,60,100)
         assert (0,60) in p.strikes and not p.sustained
         off.reset_mock()
@@ -98,7 +96,7 @@ with patch.object(p,'devices',return_value=[node]),patch.object(os,'open',side_e
         assert not p.strikes and off.call_count==1
         off.reset_mock()
         send(176,64,127,144,65,112,128,65,0)
-        assert not p.strikes and off.call_count==0
+        assert not p.strikes and off.call_count==1
         send(176,64,0)
         assert off.call_count==1
     os.close(writer);wait_until(lambda:p.fd is None);assert p.fd is None

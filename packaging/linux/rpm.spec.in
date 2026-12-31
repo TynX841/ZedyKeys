@@ -2,12 +2,14 @@ Name: zedykeys
 Version: @VERSION@
 Release: 1
 Summary: ZedyKeys piano practice and MIDI visualization
-License: LicenseRef-ZedyKeys
+License: GPL-3.0-or-later AND GPL-2.0-only AND LicenseRef-Bundled-Third-Party
+
 URL: https://github.com/TynX841/ZedyKeys
 AutoReqProv: no
 Requires: glibc >= 2.35
 Requires: libX11
 Requires: libxcb
+Requires: SDL2
 %global __os_install_post %{nil}
 %global debug_package %{nil}
 

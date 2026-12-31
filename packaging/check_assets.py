@@ -5,7 +5,7 @@ from pathlib import Path
 def check(folder, version):
     prefix = 'ZedyKeys-' + version + '-'
     formats = {
-        'Linux-all.deb': b'!<arch>\n',
+        'Linux-amd64.deb': b'!<arch>\n',
         'Linux-x86_64.rpm': bytes.fromhex('edabeedb'),
         'Linux-x86_64.AppImage': b'\x7fELF',
         'Windows-x64-Setup.exe': b'MZ',

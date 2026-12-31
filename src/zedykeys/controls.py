@@ -2,7 +2,7 @@
 from PyQt5.QtCore import Qt, QPoint, QRectF, QVariantAnimation, QEasingCurve
 from PyQt5.QtWidgets import (QApplication,QFrame,QGridLayout,QLabel,QPushButton,
                              QWidget,QComboBox,QListView)
-from PyQt5.QtGui import QPainter,QColor,QPen,QPixmap,QIcon
+from PyQt5.QtGui import QPainter,QColor,QPen,QPixmap,QIcon,QPalette
 from engine import NAMES,black
 from art import ink
 
@@ -40,6 +40,12 @@ class Action(QPushButton):
         p.setBrush(QColor(0,0,0,48) if self.isDown() else QColor(255,255,255,int(22*level)))
         p.drawRoundedRect(self.rect(),9,9)
 
+def contrast_ink(color):
+    rgb=QColor(color).getRgbF()[:3]
+    linear=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in rgb]
+    lum=sum(v*w for v,w in zip(linear,(.2126,.7152,.0722)))
+    return '#000000' if lum>=.179 else '#ffffff'
+
 class Choice(QComboBox):
     def __init__(self):
         super().__init__()
@@ -48,11 +54,44 @@ class Choice(QComboBox):
         self.view().setUniformItemSizes(True)
         self.setFocusPolicy(Qt.TabFocus)
 
+    def colors(self):
+        owner=self.parentWidget()
+        while owner is not None and not hasattr(owner,'cfg'):
+            owner=owner.parentWidget()
+        cfg=owner.cfg if owner is not None else {}
+        return cfg.get('bg','#171920'),cfg.get('accent','#dcb66f')
+
+    def showPopup(self):
+        bg,accent=self.colors()
+        fg,selected=contrast_ink(bg),contrast_ink(accent)
+        edge=QColor(bg)
+        edge=edge.lighter(160) if fg=='#ffffff' else edge.darker(150)
+        border=edge.name()
+        view=self.view()
+        palette=view.palette()
+        for role,color in ((QPalette.Base,bg),(QPalette.Window,bg),(QPalette.Text,fg),
+                           (QPalette.WindowText,fg),(QPalette.Highlight,accent),(QPalette.HighlightedText,selected)):
+            palette.setColor(role,QColor(color))
+        view.setPalette(palette)
+        view.setStyleSheet(f"""
+            QListView {{background-color:{bg};color:{fg};border:1px solid {border};outline:0;padding:4px;
+                        selection-background-color:{accent};selection-color:{selected};}}
+            QListView::item {{background-color:{bg};color:{fg};padding:7px 12px;border-radius:6px;}}
+            QListView::item:selected,QListView::item:hover {{background-color:{accent};color:{selected};}}
+        """)
+        popup=view.window()
+        if popup is not self.window():
+            popup.setObjectName('zedyChoicePopup')
+            popup.setPalette(palette)
+            popup.setAutoFillBackground(True)
+            popup.setStyleSheet(f'QFrame#zedyChoicePopup {{background-color:{bg};border:1px solid {border};}}')
+        super().showPopup()
+
     def paintEvent(self,e):
         super().paintEvent(e)
         p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor('#e1d9cb'),1.7,Qt.SolidLine,Qt.RoundCap))
+        p.setPen(QPen(QColor(contrast_ink(self.colors()[0])),1.7,Qt.SolidLine,Qt.RoundCap))
         x=15 if self.isRightToLeft() else self.width()-15
         y=self.height()//2
         d=-1 if self.view().isVisible() else 1

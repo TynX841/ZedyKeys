@@ -12,10 +12,8 @@ def wait_until(predicate):
     assert predicate(), 'Timed out waiting for MIDI event'
 app=QApplication([]);app.setStyle('Fusion')
 p=Piano(True);p.show();p.language(3)
-buf=(C.c_short*4096)()
-render=p.audio.lib.fluid_synth_write_s16
-render.argtypes=[C.c_void_p,C.c_int,C.c_void_p,C.c_int,C.c_int,C.c_void_p,C.c_int,C.c_int]
-def drain():render(p.audio.s,2048,buf,0,2,buf,1,2)
+left=(C.c_float*2048)();right=(C.c_float*2048)()
+def drain():p.audio.render_block(2048,left,right)
 def shot(k):
     QTest.qWait(240)
     if os.getenv('SNAPS'):p.grab().save('/tmp/zk'+k+'.png')

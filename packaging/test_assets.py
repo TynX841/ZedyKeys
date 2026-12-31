@@ -6,7 +6,7 @@ from check_assets import check
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     prefix = 'ZedyKeys-1.0.0-'
-    for suffix, header in [('Linux-all.deb', bytes.fromhex('213c617263683e0a')),
+    for suffix, header in [('Linux-amd64.deb', bytes.fromhex('213c617263683e0a')),
                            ('Linux-x86_64.rpm', bytes.fromhex('edabeedb')),
                            ('Linux-x86_64.AppImage', bytes.fromhex('7f454c46')),
                            ('Windows-x64-Setup.exe', b'MZ')]:

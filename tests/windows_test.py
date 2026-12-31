@@ -1,23 +1,10 @@
-import os, tempfile, io, zipfile, hashlib, sys, threading
+import os, tempfile, threading
 from pathlib import Path
 work=tempfile.TemporaryDirectory()
 os.environ['XDG_CONFIG_HOME']=work.name
 from main import Piano, QApplication, WINDOWS, midi, DEFAULT_FONT, switch_font
 from winmidi import WindowsMidi
 from unittest.mock import patch
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'packaging'/'windows'))
-from runtime_setup import install, select_asset
-stream=io.BytesIO()
-with zipfile.ZipFile(stream,'w') as archive:archive.writestr('bin/libfluidsynth-3.dll',b'test')
-data=stream.getvalue()
-asset=select_asset(dict(tag_name='v2.5.0',assets=[dict(name='fluidsynth-win10-x64.zip',digest='sha256:'+hashlib.sha256(data).hexdigest())]))
-target=Path(work.name)/'runtime'
-try:install(asset,data+b'x',target)
-except ValueError:pass
-else:raise AssertionError('Modified download accepted')
-install(asset,data,target)
-assert (target/'libfluidsynth-3.dll').read_bytes()==b'test'
-
 class Port:
     def get_ports(self):return ['Piano: USB','Piano: USB']
     def set_callback(self,fn):self.send=fn
@@ -67,4 +54,4 @@ try:
 finally:
     p.close()
     work.cleanup()
-print('PASS: Windows adapter, queued input, sustain, stale packets, runtime extraction')
+print('PASS: Windows adapter, queued input, sustain, stale packets, native audio')

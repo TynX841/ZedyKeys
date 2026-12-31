@@ -7,7 +7,9 @@ if (!(Test-Path $iscc)) {
     choco install innosetup --yes --no-progress
     if ($LASTEXITCODE) { throw 'Inno Setup unavailable' }
 }
+if ((Get-Content "$payload\_internal\src\zedykeys\version.txt" -Raw).Trim() -ne $version) { throw 'Version mismatch' }
 if (!(Test-Path "$payload\ZedyKeys.exe")) { throw 'Missing executable' }
+if ((Get-Item "$payload\ZedyKeys.exe").VersionInfo.ProductVersion -ne $version) { throw 'Executable version mismatch' }
 & $iscc "/DVersion=$version" "/DPayload=$payload" "/O$out" packaging/windows/installer.iss
 if ($LASTEXITCODE) { throw 'Installer compilation failed' }
 $dest = "$env:RUNNER_TEMP\ZedyKeysTest"

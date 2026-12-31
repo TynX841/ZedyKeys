@@ -8,16 +8,24 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export QT_QPA_PLATFORM=offscreen OMP_NUM_THREADS=1
 make deb
-cp "dist/ZedyKeys-$version.deb" "release/ZedyKeys-$version-Linux-all.deb"
+cp "dist/ZedyKeys-$version.deb" "release/ZedyKeys-$version-Linux-amd64.deb"
 dpkg-deb -x "dist/ZedyKeys-$version.deb" "$work/deb"
+[[ $(/usr/bin/python3 -B "$work/deb/usr/share/zedykeys/main.py" --version) == "ZedyKeys $version" ]]
 /usr/bin/python3 -B "$work/deb/usr/share/zedykeys/main.py" --self-test
 python -m PyInstaller --clean --noconfirm --onedir --name ZedyKeys \
+  --add-data 'src/zedykeys/rtc.js:src/zedykeys' \
   --add-data 'src/zedykeys/*.txt:src/zedykeys' \
   --add-data 'src/zedykeys/patterns.json:src/zedykeys' \
   --add-data 'src/pixmaps:src/pixmaps' \
   --add-data 'packaging/windows/sound:packaging/windows/sound' \
   --add-data 'packaging/windows/fonts:packaging/windows/fonts' \
-  --add-binary '/usr/lib/x86_64-linux-gnu/libfluidsynth.so.3:.' src/zedykeys/main.py
+  --add-data '/usr/share/doc/libsdl2-2.0-0/copyright:licenses/SDL2' \
+  --add-binary '/usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0:.' \
+  --add-binary 'src/zedykeys/libzedy_audio.so:src/zedykeys' src/zedykeys/main.py
+[[ $(dist/ZedyKeys/ZedyKeys --version) == "ZedyKeys $version" ]]
+cp docs/licensing.md dist/ZedyKeys/THIRD-PARTY-NOTICES.md
+cp LICENSE dist/ZedyKeys/
+python packaging/collect_notices.py dist/ZedyKeys/licenses
 dist/ZedyKeys/ZedyKeys --self-test
 
 desktop=packaging/deb/usr/share/applications/zedykeys.desktop

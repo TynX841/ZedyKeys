@@ -1,19 +1,30 @@
 import sys
+from array import array
+import heapq
 import os, json, glob, math, random, time, bisect, re, base64
 from pathlib import Path
 import ctypes as C
+from audiofx import AUDIO_DEFAULTS, BUFFER_PROFILES, audio_config
 ROOT=Path(__file__).resolve().parent
 if getattr(sys,'frozen',False):ROOT=Path(sys._MEIPASS)/'src'/'zedykeys'
+VERSION=(ROOT/'version.txt').read_text(encoding='utf-8').strip()
 WINDOWS=os.name=='nt'
 WIN_DIR=ROOT.parent.parent/'packaging'/'windows'
 BUNDLED=bool(getattr(sys,"frozen",False))
 DEFAULT_FONT=WIN_DIR/"sound"/"TimGM6mb.sf2" if WINDOWS or BUNDLED else Path("/usr/share/sounds/sf2/TimGM6mb.sf2")
 def load_synth():
-    if not WINDOWS:return C.CDLL('libfluidsynth.so.3')
-    runtime=WIN_DIR/'runtime'
-    dll=next(f for f in runtime.glob('*.dll') if f.name.lower().startswith(('fluidsynth','libfluidsynth')))
-    with os.add_dll_directory(str(runtime)):
-        return C.CDLL(str(dll))
+    name='zedy_audio.dll' if WINDOWS else 'libzedy_audio.so'
+    candidates=[ROOT/name]
+    if BUNDLED:candidates.append(Path(sys._MEIPASS)/name)
+    for path in candidates:
+        if path.is_file():
+            lib=C.CDLL(str(path))
+            lib.zk_build.restype=C.c_char_p
+            build=lib.zk_build().decode()
+            if sys.stderr:print('ZedyKeys',build,path.resolve(),file=sys.stderr,flush=True)
+            if build!='zk-015-pedal-815c':raise RuntimeError('Stale engine')
+            return lib
+    raise RuntimeError('ZedyKeys native audio library missing')
 SCALES,CHORDS,_=json.loads((ROOT/'patterns.json').read_text(encoding='utf-8'))
 NAMES='C C# D Eb E F F# G Ab A Bb B'.split()
 SYMBOLS='maj m dim aug sus2 sus4 maj7 m7 7 dim7 ø7 mMaj7 maj9 m9 9 add9 6 m6'.split()
@@ -109,59 +120,161 @@ def midi(path):
     t=1.;prev=0;tempo=500000;active={};out=[]
     
     down=set();tails={};sound=[]
+    channels=bytearray();starts=array('I');stops=array('I');pedals=[]
     def lift(ch):
         down.discard(ch)
         for i in tails.pop(ch,[]):sound[i]=t
-    for tick,key,n,v in sorted(events,key=lambda e:e[0]):
+    for order,(tick,key,n,v) in enumerate(sorted(events,key=lambda e:e[0])):
         t+=(tick-prev)*tempo/(div*1e6);prev=tick
         if key is None:tempo=v or tempo;continue
         if isinstance(key,int):
+            pedals.append((t,order,key,v))
             if v>=64:down.add(key)
             else:lift(key)
             continue
         if key in active:
-            i=active.pop(key);out[i][1]=t
+            i=active.pop(key);out[i][1]=t;stops[i]=order
             if key[1] in down:tails.setdefault(key[1],[]).append(i)
         if v:
+            channels.append(key[1]);starts.append(order);stops.append(len(events))
             active[key]=len(out);out.append([t,t+.45,n,v,hands[key[0]]]);sound.append(0.)
     if not out:raise ValueError()
     for ch in list(down):lift(ch)
     result=MidiRows((a,max(b,a+.001),n,v,h) for a,b,n,v,h in out)
     result.sound_ends=[max(end,row[1]) for row,end in zip(result,sound)]
+    result.channels=bytes(channels)
+    result.starts=starts;result.stops=stops
+    used=set(channels)
+    result.pedals=[event for event in pedals if event[2] in used]
     result.original_bytes=data
     result.key_signature=min(signatures,key=lambda x:x[0])[1] if signatures else None
     return result
 
+class SongPlayback:
+    def __init__(self,source):
+        self.channels=getattr(source,'channels',None)
+        self.used=sorted(set(self.channels or [0]))
+        self.starts=getattr(source,'starts',None)
+        self.stops=getattr(source,'stops',None)
+        self.pedals=getattr(source,'pedals',())
+        self.automatic=any(v>=64 for _,_,_,v in self.pedals)
+        self.by_channel={}
+        for t,order,ch,v in self.pedals:
+            self.by_channel.setdefault(ch,[]).append((t,order,v))
+        self.reset()
+
+    def reset(self):
+        self.off_queue=[]
+        self.pressed={}
+        self.index=0
+        self.manual=False
+        self.recorded={}
+
+    def resume(self,audio,pos):
+        self.index=bisect.bisect_left(self.pedals,(pos,))
+        if self.automatic:
+            for ch,values in self.by_channel.items():
+                i=bisect.bisect_left(values,(pos,))
+                value=values[i-1][2] if i else 0
+                self.recorded[ch]=value
+                if audio and not self.manual and i:audio.cc(audio.s,ch,64,value)
+
+    def manual_pedal(self,audio,down):
+        if self.manual==down:return
+        self.manual=down
+        if audio:
+            for ch in self.used:audio.cc(audio.s,ch,64,127 if down else self.recorded.get(ch,0))
+
+    def advance(self,audio,pos,order=1000000):
+        limit=(pos,order)
+        while True:
+            cc=self.pedals[self.index] if self.automatic and self.index<len(self.pedals) else None
+            off=self.off_queue[0] if self.off_queue else None
+            if cc and (not off or cc[:2]<=off[:2]):
+                if cc[:2]>limit:break
+                self.index+=1
+                self.recorded[cc[2]]=cc[3]
+                if audio and not self.manual:audio.cc(audio.s,cc[2],64,cc[3])
+            elif off:
+                if off[:2]>limit:break
+                _,_,ch,key,idx=heapq.heappop(self.off_queue)
+                if self.pressed.get((ch,key))!=idx:continue
+                del self.pressed[ch,key]
+                if audio:audio.off(audio.s,ch,key)
+            else:break
+
+    def strike(self,audio,idx,row):
+        start,end,key,velocity,_=row
+        ch=self.channels[idx] if self.channels else 0
+        self.advance(audio,start,self.starts[idx] if self.starts else idx)
+        if audio:audio.on(audio.s,ch,key,velocity)
+        self.pressed[ch,key]=idx
+        heapq.heappush(self.off_queue,(end,self.stops[idx] if self.stops else idx,ch,key,idx))
+
+class NativeFX:
+    def __init__(self,sound):self.sound=sound
+    def configure(self,cfg):self.sound.configure(cfg)
+    def process(self,left,right,count):return self.sound.process(self.sound.s,count,left,right)
+    def stats(self):
+        values=(C.c_float*5)();self.sound.get_stats(self.sound.s,values);return values
+    @property
+    def peak(self):return self.stats()[0]
+    @property
+    def auto(self):return self.stats()[2]
+    @property
+    def reduction(self):return self.stats()[3]
+    @property
+    def voices(self):return int(self.stats()[4])
+    def status(self):return ('clean','limiting','clip')[int(self.stats()[1])]
+
 class Sound:
-    def __init__(self,test=False):
-        self.lib=L=load_synth()
+    def __init__(self,test=False,config=None):
+        self.lib=L=load_synth();self.test=test;self.driver=None;self.processed=True
+        self.config=audio_config(config or {});self.config['volume']=(config or {}).get('volume',53)
         P,I,S=C.c_void_p,C.c_int,C.c_char_p
         def fn(name,ret,*args):
             f=getattr(L,name);f.restype=ret;f.argtypes=args;return f
-        self.settings=fn('new_fluid_settings',P)()
-        fn('fluid_settings_setint',I,P,S,I)(self.settings,b'synth.polyphony',96)
-        self.s=fn('new_fluid_synth',P,P)(self.settings)
-        if not self.s:raise RuntimeError()
-        sf=fn('fluid_synth_sfload',I,P,S,I)(self.s,os.fsencode(DEFAULT_FONT),1)
-        if sf<0:raise RuntimeError()
-        self.on=fn('fluid_synth_noteon',I,P,I,I,I)
-        self.off=fn('fluid_synth_noteoff',I,P,I,I)
-        self.quiet=fn('fluid_synth_all_sounds_off',I,P,I)
-        self.gain=fn('fluid_synth_set_gain',None,P,C.c_float)
-        self.release=fn('delete_fluid_synth',None,P)
-        self.drop=fn('delete_fluid_settings',None,P)
-        self.close_driver=fn('delete_fluid_audio_driver',None,P)
-        self.driver=None
-        if not test:
-            drivers=(b'wasapi',b'dsound',b'waveout') if WINDOWS else (b'pulseaudio',b'alsa')
-            for driver in drivers:
-                fn('fluid_settings_setstr',I,P,S,S)(self.settings,b'audio.driver',driver)
-                self.driver=fn('new_fluid_audio_driver',P,P,P)(self.settings,self.s)
-                if self.driver:break
-            if not self.driver:self.close();raise RuntimeError()
+        self.s=fn('zk_new',P)()
+        self.drop=fn('zk_delete',None,P)
+        self.font=fn('zk_font',I,P,S)
+        self.on=fn('zk_on',I,P,I,I,I)
+        self.off=fn('zk_off',I,P,I,I)
+        self.cc=fn('zk_cc',I,P,I,I,I)
+        self.quiet=fn('zk_quiet',I,P,I)
+        self.render=fn('zk_render',I,P,I,P,P)
+        self.process=fn('zk_process',I,P,I,P,P)
+        self.get_stats=fn('zk_stats',None,P,P)
+        self.set_wet=fn('zk_wet',I,P,I)
+        self.set_ceiling=fn('zk_velocity_ceiling',None,P,I)
+        self.config_native=fn('zk_config',None,P,*([I]*8))
+        self.start_native=fn('zk_start',I,P,I,I)
+        self.stop_native=fn('zk_stop',None,P)
+        try:
+            if not self.s or self.font(self.s,str(DEFAULT_FONT).encode('utf-8'))!=0:raise RuntimeError('Default SoundFont could not load')
+            self.fx=NativeFX(self);self.configure(self.config)
+            if not test and not self.start_driver():raise RuntimeError('Audio device unavailable')
+        except BaseException:
+            self.close()
+            raise
+    def configure(self,config):
+        self.config.update(audio_config(config));self.config['volume']=config.get('volume',self.config['volume'])
+        self.set_wet(self.s,self.config['room_mix'])
+        self.set_ceiling(self.s,self.config['velocity_ceiling'])
+        self.config_native(self.s,*[self.config[k] for k in ('volume','limiter','normalize','bass','mid','treble','brightness','chorus')])
+    def render_block(self,count,left,right):return self.render(self.s,count,left,right)
+    def start_driver(self):
+        size,periods=BUFFER_PROFILES[self.config['audio_buffer']]
+        self.driver=self.start_native(self.s,size,periods)==0
+        return self.driver
+    def change_buffer(self,index):
+        old=self.config['audio_buffer']
+        if index==old:return True
+        self.config['audio_buffer']=index
+        if self.test or self.start_driver():return True
+        self.config['audio_buffer']=old;self.start_driver();return False
     def close(self):
-        if self.driver:self.close_driver(self.driver)
-        self.release(self.s);self.drop(self.settings)
+        if self.s:self.drop(self.s);self.s=None
+        self.driver=None
 
 class Raw:
     def __init__(self):self.st=0;self.data=[]
@@ -176,14 +289,4 @@ class Raw:
                 yield self.st,n,v
 
 def switch_font(sound,path):
-    lib=sound.lib;s=sound.s
-    sf=lib.fluid_synth_sfload(s,os.fsencode(path),0)
-    if sf<0:raise ValueError()
-    select=lib.fluid_synth_program_select
-    select.argtypes=[C.c_void_p,C.c_int,C.c_int,C.c_int,C.c_int]
-    drop=lib.fluid_synth_sfunload;drop.argtypes=[C.c_void_p,C.c_int,C.c_int]
-    if select(s,0,sf,0,0)<0:
-        drop(s,sf,0);raise ValueError()
-    for channel in (1,2):select(s,channel,sf,0,0)
-    if hasattr(sound,'custom'):drop(s,sound.custom,0)
-    sound.custom=sf
+    if sound.font(sound.s,str(path).encode('utf-8'))!=0:raise ValueError('Invalid or unsupported SF2')

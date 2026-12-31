@@ -27,13 +27,13 @@ jobs:
           PYTHONPATH: src/zedykeys
           OMP_NUM_THREADS: '1'
         run: |
-          for %%i in (windows_test export_test hands_test help_test) do (
+          for %%i in (windows_test export_test hands_test help_test audio_test native_test keyboard_test presets_test choice_test space_test sheets_test) do (
             .venv\Scripts\python.exe -B tests\%%i.py || exit /b 1
           )
       - name: Package application
         shell: cmd
         run: call packaging\windows\build.cmd
-      - name: Verify packaged Qt and FluidSynth
+      - name: Verify packaged Qt and Zedy Audio Engine
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen

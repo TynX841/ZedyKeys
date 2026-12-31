@@ -1,8 +1,14 @@
 #!/usr/bin/python3
 from art import *
-from controls import Action,Choice,KeyButton,playback_icon
+from keylayout import piano_key,detectable_repeat,LAYOUT_NAMES,BINDINGS
+import lobby as net
+from chat import Chat
+from sheets import Notebook
+from video import export_mp4,render_movie
+from controls import Action,Choice,KeyButton,playback_icon,contrast_ink
 from features import *
 from keychange import detect,convert
+LEGACY_KEYS={ord(key):i for i,key in enumerate('AWSEDFTGYHUJK')}
 LANG='English Español Français Türkçe Azərbaycanca Deutsch Português Italiano Русский العربية हिन्दी 中文 日本語 한국어'.split()
 def table(name):return [line.split('|') for line in (ROOT/name).read_text(encoding='utf-8').splitlines()]
 REPO='https://github.com/TynX841/ZedyKeys'
@@ -16,6 +22,10 @@ extra,*more=table('more.txt')
 for w,v in zip(words,more):w.update(zip(extra,v))
 extra,*more=table('keylocale.txt')
 for w,v in zip(words,more):w.update(zip(extra,v))
+audio_keys,*audio_rows=table('audiolocale.txt')
+for w,v in zip(words,audio_rows):w.update(zip(audio_keys,v))
+lobby_keys,*lobby_rows=table('lobby.txt')
+for w,v in zip(words,lobby_rows):w.update(zip(lobby_keys,v))
 COLORS='bg white black left right accent unknown'.split()
 PRESETS=[
 '101115 f1eadb 161518 dc766f e2b666 dcb66f 80caff',
@@ -41,7 +51,15 @@ def read_config(path,theme=False):
     if out.get('keys',88) not in [37,88]:raise ValueError()
     if not theme and type(v.get('auto_midi'))==bool:out['auto_midi']=v['auto_midi']
     if not theme:
+        layout=v.get('keymap')
+        out['keymap']=layout if type(layout)==int and 0<=layout<len(LAYOUT_NAMES) else 0
+        out['toggle_space']=v.get('toggle_space') is True
+        out['qwerty88']=v.get('qwerty88') is True
+        rect=v.get('chat_rect')
+        if isinstance(rect,list) and len(rect)==4 and all(type(n)==int and 0<=n<=65535 for n in rect):
+            out['chat_rect']=rect
         out['hide_font_warning']=v.get('hide_font_warning') is True
+        out.update(audio_config(v))
         for key,default in [('bpm',90),('meter',4),('click',65),('font','')]:
             out[key]=v[key] if type(v.get(key))==type(default) else default
         for key,lo,hi in [('bpm',30,240),('meter',2,7),('click',1,100)]:
@@ -100,31 +118,46 @@ class Piano(QMainWindow):
         self.setAcceptDrops(True);self.cfg=DEFAULT.copy();self.test=test;self.session=None;self.key_choices={}
         try:self.cfg=read_config(FILE)
         except Exception:pass
-        self.cfg=dict({'bpm':90,'meter':4,'click':65,'font':''},**self.cfg)
+        self.cfg={'keymap':0,'toggle_space':False,'qwerty88':False,**AUDIO_DEFAULTS,'bpm':90,'meter':4,'click':65,'font':'',**self.cfg}
         self.usage=Usage(FILE.parent/'statistics.sqlite3')
         self.pulse=QTimer(self);self.pulse.timeout.connect(lambda:self.refresh_stats() if self.page=='stats' else self.usage.flush());self.pulse.start(5000)
         self.recdir=FILE.parent/'recordings' if test else Path.home()/'ZedyKeys'/'Recordings'
         self.visual=False;self.metronome=False;self.beat=0;self.nextclick=0;self.font_error=False
         self.image=decode(self.cfg['image'])
         self.trails=[];self.strikes={};self.recording=False;self.take=[];self.capture={};self.controls=[];self.sounding={};self.auto=self.cfg.get('auto_midi',True);self.connected=None
+        self.playback=None;self.pedal_button=None;self.pedal_latch=False
         self.audio=None;self.fd=None;self.raw=Raw();self.pedal=set();self.sustained=set()
         self.win_input=None
         if WINDOWS:
             from winmidi import WindowsMidi
             self.win_input=WindowsMidi(self,self.midi_bytes)
-        try:self.audio=Sound(test);self.volume()
-        except Exception:pass
+        try:self.audio=Sound(test,self.cfg);self.volume()
+        except Exception as error:
+            if sys.stderr:print("ZedyKeys audio unavailable",error,file=sys.stderr)
         if self.audio and self.cfg['font']:
             try:switch_font(self.audio,self.cfg['font'])
-            except Exception:self.cfg['font']='';self.font_error=True
+            except Exception as error:
+                if sys.stderr:print("ZedyKeys selected SF2 failed",error,file=sys.stderr)
+                self.cfg['font']='';self.font_error=True
+        self.transpose=0
+        self.room=net.Lobby(self)
+        self.room.changed.connect(self.room_update)
+        self.room.received.connect(self.remote_note)
+        self.room_button=None
+        self.latest_take=None
         self.library=[('first',drill('scale',60,0,1,80)),('duet',[(*ev,LEFT if j%2==0 else RIGHT) for j,ev in enumerate(drill('oct',48,0,1,75))])]
         for file in sorted(self.recdir.glob('ZK-*.mid')):
             try:self.library.append((file.stem,midi(file)))
             except Exception:continue
-        self.pos=0;self.base=60;self.held={};self.active={};self.wait=set();self.wait_hands={};self.rows=[];self.times=[];self.ends=[]
+        self.pos=0;self.base=60;self.pending_keys={};self.held={};self.active={};self.wait=set();self.wait_hands={};self.rows=[];self.times=[];self.ends=[]
         self.ear=False;self.answer=None;self.playing=False;self.loop=False;self.mode='scale';self.page='';self.stage=None
         self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.setTimerType(Qt.PreciseTimer)
         self.saver=QTimer(self);self.saver.setSingleShot(True);self.saver.timeout.connect(self.save)
+        self.space_active=False;self.keys_down=set()
+        self.detect_repeat=detectable_repeat()
+        self.trace_keys=os.environ.get('ZEDY_KEYS_TEST')=='1'
+        if self.trace_keys:print('ZK '+VERSION,QApplication.platformName(),'XKB',self.detect_repeat,flush=True)
+        QApplication.instance().installEventFilter(self)
         self.tab='style';self.return_to='home';self.hand=0;self.song=0;self.prev=time.monotonic();self.rest=False
         self.configure();self.home()
         self.probe=QTimer(self);self.probe.timeout.connect(self.scan_live);self.probe.start(1150)
@@ -193,9 +226,9 @@ class Piano(QMainWindow):
         QLabel#tileindex{color:#999ba3;font-size:11px;font-weight:600} QLabel#tileicon{color:ACC;font-size:26px;min-width:34px} QLabel#tiletitle{font-size:17px;font-weight:600} QLabel#tilearrow{color:ACC;font-size:26px}
         QWidget#transport{background:#191b20;} QWidget#hero{background:#141519;border:1px solid #34353a;border-radius:18px} QWidget#hero QLabel{background:transparent}
         QPushButton#quiet{background:transparent;border:1px solid #383a40;color:#e5dfd4}
-        QComboBox{padding:8px 26px;background:#1b1e25;border:1px solid #444853;border-radius:10px}
+        QComboBox{padding:8px 26px;background:CHOICEBG;color:CHOICEFG;border:1px solid #444853;border-radius:10px}
         QComboBox::drop-down{border:none;width:24px} QComboBox::down-arrow{image:none}
-        QComboBox QListView{border:1px solid #494b55;background:#171920;outline:0;selection-color:ACC;selection-background-color:#32343c}
+        QComboBox QListView{border:1px solid #494b55;background:CHOICEBG;color:CHOICEFG;outline:0;selection-color:CHOICESEL;selection-background-color:ACC}
         QComboBox QListView::item{padding:7px 12px;border-radius:6px}
         QFrame#keys{background:#16181e;border:1px solid #51535b}
         QLabel#keyName{font-size:18px;font-weight:bold}
@@ -214,7 +247,8 @@ class Piano(QMainWindow):
         QPushButton#main:disabled{background:#303139;color:#a6a7af;border-color:#393c45}
         QCheckBox::indicator{width:20px;height:20px;border:1px solid #666973;border-radius:5px;background:#191b20} QCheckBox::indicator:checked{background:ACC;border:3px solid #34363c}
         QListWidget::item:hover{background:#292c34}
-        QPushButton:hover,QComboBox:hover,QLineEdit:focus{border-color:ACC;color:ACC}
+        QComboBox:hover,QComboBox:focus{border-color:ACC;color:CHOICEFG}
+        QPushButton:hover,QLineEdit:focus{border-color:ACC;color:ACC}
         QPushButton:pressed{background:#353032;border-color:ACC} QPushButton:focus{border-color:ACC} QPushButton:disabled{color:#787578}
         QPushButton#main{background:ACC;color:CON;border:1px solid ACC;font-weight:bold}
         QPushButton#main:hover{border-color:white} QPushButton#link{background:transparent;border:none;text-align:left;color:ACC}
@@ -229,7 +263,7 @@ class Piano(QMainWindow):
         QSlider::groove:horizontal{height:3px;background:#464548} QSlider::sub-page:horizontal{background:ACC}
         QSlider::handle:horizontal{background:ACC;width:12px;margin:-5px 0;border-radius:6px}
         QScrollBar:vertical{background:#151517;width:9px} QScrollBar::handle:vertical{background:#534d49;min-height:20px}
-        '''.replace('ACC',col).replace('CON',ink(col)).replace('text-align:left','text-align:right' if self.cfg['language']==9 else 'text-align:left'))
+        '''.replace('CHOICEBG',self.cfg['bg']).replace('CHOICEFG',contrast_ink(self.cfg['bg'])).replace('CHOICESEL',contrast_ink(col)).replace('ACC',col).replace('CON',ink(col)).replace('text-align:left','text-align:right' if self.cfg['language']==9 else 'text-align:left'))
     def save(self):
         if self.test:return
         try:
@@ -241,13 +275,17 @@ class Piano(QMainWindow):
     def alert(self,key):
         d=QDialog(self);d.setWindowTitle('ZedyKeys');l=QVBoxLayout(d);l.addWidget(label(self.trm(key)));l.addWidget(btn('✓',d.accept));d.exec_()
     def pagebox(self,key):
+        self.room_button=None
+        if self.room.code or self.room.message:self.room.leave()
         if self.visual:self.show_visual()
+        self.audio_meter=None;self.audio_status=None
         self.metronome=False
         if self.recording:self.toggle_take()
         if self.page=='studio' and key!='studio':
             self.saved_hands=self.wait_hands.copy();self.lastjudge=getattr(self,'judge',None);self.last_judge_hands=getattr(self,'judge_hands',[])
             self.session=(self.kind,self.song,self.hand,self.pos,self.pts,self.total,self.wait.copy(),self.idx if self.timed else 0,getattr(self,'target',None),self.answer)
         self.stop();self.timer.stop();self.stage=None;self.page=key;self.ear=False;self.wait.clear();self.wait_hands.clear();self.rest=False
+        self.playback=None;self.pedal_button=None
         w=box(True,12);w.layout().setContentsMargins(34,24,34,25)
         self.setCentralWidget(w)
         if key in ('lesson','stats'):
@@ -258,7 +296,7 @@ class Piano(QMainWindow):
         return row(btn(('→ ' if self.isRightToLeft() else '← ')+t('back'),back,'link'),None,label(t(key),'title'),None,label('Z  /  K','sub'))
     def home(self):
         w=self.pagebox('home');t=self.trm
-        header=row(label('✦  ZEDYKEYS / 09','sub'),None,btn('?  '+t('help'),self.show_help,'quiet'),btn('⚙  '+t('settings'),self.settings,'quiet'),btn('⛶',self.full,'quiet'))
+        header=row(label('✦  ZEDYKEYS / '+VERSION,'sub'),None,btn('?  '+t('help'),self.show_help,'quiet'),btn('⚙  '+t('settings'),self.settings,'quiet'),btn('⛶',self.full,'quiet'))
         add(w,header)
         left=box(True,12);left.setMinimumWidth(310)
         add(left,None,label('ZedyKeys','brand'),label('A0  —  C8     /     88','sub'),8,
@@ -271,7 +309,16 @@ class Piano(QMainWindow):
         add(hero,row(label('Z / K','sub'),None,label('✦','sub')),Harp(),row(label('88  /  12  /  24','sub'),None,label('440 Hz','muted')))
         hero.layout().setStretch(1,1)
         r=row(left,24,hero);r.layout().setStretch(2,1);w.layout().addWidget(r,1)
-        add(w,row(combo(LANG,self.cfg['language'],self.language),None,btn('▤  '+t('stats'),self.stats,'quiet'),label(t('ready' if self.audio else 'audio'),'sub')))
+        add(w,row(combo(LANG,self.cfg['language'],self.language),None,btn('♫  '+t('sheets'),self.open_sheets,'quiet'),btn('▤  '+t('stats'),self.stats,'quiet'),label(t('ready' if self.audio else 'audio'),'sub')))
+    def open_sheets(self):
+        self.studio('free')
+        self.sheet_button.click()
+    def show_sheets(self):
+        if self.notebook is None:
+            self.notebook=Notebook(self,FILE.parent/'sheets.sqlite3')
+            self.centralWidget().layout().insertWidget(1,self.notebook)
+        self.notebook.setVisible(self.sheet_button.isChecked())
+        self.setFocus()
     def resume(self):
         kind,self.song,self.hand,pos,pts,total,waiting,idx,target,answer=self.session
         self.studio(kind,True);self.pts=pts;self.total=total
@@ -326,6 +373,10 @@ class Piano(QMainWindow):
             self.library.append(((k,r+12*(3+o),i),self.lessondata));self.select(len(self.library)-1,True)
         preview=label('','sub');preview.setLayoutDirection(Qt.LeftToRight);go=btn(t('start'),launch,'main')
         col=box(True,22);col.layout().addLayout(form);add(col,preview,go);add(w,row(None,col,None),None);update()
+    def test_keyboard(self):
+        from keytest import KeyTest
+        dialog=KeyTest(self,self.cfg['keymap'])
+        dialog.exec_();dialog.deleteLater()
     def settings(self):
         if self.page!='settings':self.return_to=self.page
         w=self.pagebox('settings');t=self.trm
@@ -343,7 +394,7 @@ class Piano(QMainWindow):
             special={'meter':'♩ / |','bpm':'BPM','click':'♩  '+t('volume'),'font':'SoundFont'}
             add(form,row(label(special[k] if k in special else t(k)),None,widget))
         def switch(k):
-            q=QCheckBox();q.setChecked(self.cfg[k]);q.toggled.connect(lambda x:self.change(k,x));field(k,q)
+            q=QCheckBox();q.setChecked(self.cfg[k]);q.toggled.connect(lambda x:self.change(k,x));field(k,q);return q
         def slide(k,lo,hi):
             v=label(str(self.cfg[k]),'sub');v.setMinimumWidth(32)
             def change(x):v.setText(str(x));self.change(k,x)
@@ -355,13 +406,52 @@ class Piano(QMainWindow):
                 field(key,b)
             add(form,row(btn(t('image')+'  ＋',lambda:self.pick('image')),btn(t('remove'),lambda:self.change('image',''))))
         elif self.tab=='style':
+            pc=switch('qwerty88')
+            pc.setObjectName('qwerty88')
+            def select_map(index):
+                if self.cfg['keymap']!=index:self.change('keymap',index)
+                normal,control=BINDINGS[index]
+                rows=[normal[:10],normal[10:20],normal[20:29],normal[29:]]
+                guide_map.setText('   '.join(rows[:2])+'\n'+'   '.join(rows[2:])+'\nCtrl   '+control[:15]+'\n       '+control[15:])
+            maps=combo(LAYOUT_NAMES,self.cfg['keymap'],select_map)
+            maps.setObjectName('keymap');maps.setLayoutDirection(Qt.LeftToRight)
+            maps.setMinimumContentsLength(17)
+            add(form,maps)
+            guide_map=label('','muted');guide_map.setLayoutDirection(Qt.LeftToRight)
+            guide_map.setStyleSheet('font: 14px "DejaVu Sans Mono";padding:6px;color:'+self.cfg['accent'])
+            add(form,guide_map)
+            select_map(self.cfg['keymap'])
+            test_keys=btn(t('testkeys'),self.test_keyboard,'quiet');add(form,test_keys)
+            guide=label(t('keyguide'),'muted');guide.setWordWrap(True);add(form,guide)
+            mode=combo([t('holdspace'),t('togglespace')],int(self.cfg['toggle_space']),lambda i:self.change('toggle_space',bool(i)))
+            mode.setObjectName('spaceMode');field('spacepedal',mode)
             field('shape',combo(['▬','▰','●'],self.cfg['shape'],lambda i:self.change('shape',i)))
             field('particles',combo([t('none'),'✦  ✧','╎ ┊ ╎'],self.cfg['particles'],lambda i:self.change('particles',i)))
             slide('glow',0,100);slide('speed',55,310);slide('height',15,42)
-            field('keys',combo(['37','88'],int(self.cfg['keys']==88),lambda i:self.change('keys',[37,88][i])))
-            for k in ['stars','labels','hints']:switch(k)
+            count=combo(['37','88'],int(self.cfg['keys']==88),lambda i:self.change('keys',[37,88][i]))
+            field('keys',count)
+            switch('stars');switch('labels');hints=switch('hints')
+            def layout_mode(enabled):
+                test_keys.setEnabled(enabled);maps.setEnabled(enabled);guide_map.setVisible(enabled)
+                count.setDisabled(enabled);hints.setDisabled(enabled)
+                count.blockSignals(True)
+                count.setCurrentIndex(int(enabled or self.cfg['keys']==88))
+                count.blockSignals(False)
+            pc.toggled.connect(layout_mode);layout_mode(pc.isChecked())
         else:
-            slide('volume',0,100);slide('tempo',25,200)
+            add(form,label('Zedy Audio Engine','sub'))
+            slide('volume',0,100)
+            slide('velocity_ceiling',80,127)
+            meter=QProgressBar();meter.setRange(0,100);meter.setTextVisible(False);meter.setFixedHeight(8)
+            meter.setStyleSheet('QProgressBar{border:0;background:#343238;border-radius:4px}QProgressBar::chunk{background:'+self.cfg['accent']+';border-radius:4px}')
+            self.audio_meter=meter;self.audio_status=label('','sub')
+            add(form,row(label(t('level'),'muted'),None,self.audio_status),meter)
+            add(form,row(btn(t('testtone'),self.test_audio),btn(t('audioreset'),self.reset_audio)))
+            field('audio_buffer',combo([t(k) for k in ('lowlatency','balanced','stable')],self.cfg['audio_buffer'],self.set_buffer))
+            for k in ('limiter','normalize'):switch(k)
+            for k in ('bass','mid','treble','brightness'):slide(k,-12,12)
+            slide('chorus',0,100)
+            slide('tempo',25,200)
             add(form,label(t('metro'),'sub'))
             slide('bpm',30,240);slide('meter',2,7);slide('click',1,100)
             field('font',row(btn('＋ .sf2',lambda:self.pick('font')),btn('↺',lambda:self.set_font(''))))
@@ -369,7 +459,12 @@ class Piano(QMainWindow):
             dev=['']+self.devices()
             field('device',combo([t('none')]+[v.split(':',2)[2] if WINDOWS else Path(v).name for v in dev[1:]],dev.index(self.cfg['device']) if self.cfg['device'] in dev else 0,lambda i:self.choose_input(dev[i])))
             add(form,btn('↻  MIDI',self.settings),label(t('ready' if self.audio else 'audio'),'sub'),label(t('hints'),'sub'))
-            for v,k in [('A S D F G H J K','white'),('W E T Y U','black'),('←  →','oct'),('F11','full'),('␣','play')]:field(k,label(v,'muted'))
+            if self.cfg['qwerty88']:
+                guide=label(t('keyguide'),'muted');guide.setWordWrap(True);add(form,guide)
+            else:
+                for v,k in [('A S D F G H J K','white'),('W E T Y U','black'),('←  →','oct')]:field(k,label(v,'muted'))
+            field('spacepedal',label(t('togglespace' if self.cfg['toggle_space'] else 'holdspace'),'muted'))
+            for v,k in [('F11','full'),('␣','play')]:field(k,label(v,'muted'))
         add(form,None)
         live=box(True);add(live,row(label('✦  '+t('preview'),'sub'),None,btn(t('reset'),lambda:self.apply(preset(0)),'link')))
         self.stage=Stage(self,True);live.layout().addWidget(self.stage,1)
@@ -384,11 +479,46 @@ class Piano(QMainWindow):
     def change(self,k,v):
         self.cfg[k]=v
         if k=='image':self.image=decode(v)
-        if k=='volume':self.volume()
+        if k=='volume' or k in AUDIO_DEFAULTS:self.volume()
         self.saver.start(300)
         if self.stage:self.stage.update()
     def volume(self):
-        if self.audio:self.audio.gain(self.audio.s,self.cfg['volume']*.008)
+        if self.audio:self.audio.configure(self.cfg)
+    def set_buffer(self,index):
+        if not self.audio:return
+        self.silence()
+        if self.audio.change_buffer(index):
+            self.cfg['audio_buffer']=index;self.saver.start(100)
+        else:
+            if not self.audio.test and not self.audio.driver:self.audio.close();self.audio=None
+            self.alert('bufferfail');self.settings()
+    def reset_audio(self):
+        self.set_buffer(AUDIO_DEFAULTS['audio_buffer'])
+        self.cfg.update({k:v for k,v in AUDIO_DEFAULTS.items() if k!='audio_buffer'})
+        self.cfg['volume']=DEFAULT['volume'];self.volume();self.saver.start(100);self.settings()
+    def test_audio(self):
+        if not self.audio:return
+        self.audio.quiet(self.audio.s,2)
+        for n in (48,60,64,67,72):self.audio.on(self.audio.s,2,n,127)
+        if not hasattr(self,'audio_test_timer'):
+            self.audio_test_timer=QTimer(self);self.audio_test_timer.setSingleShot(True)
+            self.audio_test_timer.timeout.connect(self.end_audio_test)
+        self.audio_test_timer.start(650)
+    def end_audio_test(self):
+        if self.audio:
+            for n in (48,60,64,67,72):self.audio.off(self.audio.s,2,n)
+    def refresh_audio_meter(self):
+        if not self.audio or not getattr(self,'audio_status',None):return
+        if not self.audio.processed:
+            self.audio_status.setText(self.trm('dsp_unavailable') if self.page=='settings' else '');return
+        status=self.audio.fx.status()
+        text=self.trm(status) if status!='clean' or self.page=='settings' else ''
+        if self.audio_status.text()!=text:
+            self.audio_status.setText(text)
+            self.audio_status.setStyleSheet('color:'+('#ef7771' if status=='clip' else '#e4b46a' if status=='limiting' else self.cfg['accent']))
+        if getattr(self,'audio_meter',None):
+            value=round(self.audio.fx.peak*100)
+            if value!=self.audio_meter.value():self.audio_meter.setValue(value)
     def color(self,k):
         d=QDialog(self);d.setWindowTitle(self.trm(k));d.resize(320,210);l=QVBoxLayout(d)
         old=self.cfg[k];c=QColor(old);sw=label(old);sw.setAlignment(Qt.AlignCenter);sw.setFixedHeight(58);l.addWidget(sw)
@@ -470,7 +600,9 @@ class Piano(QMainWindow):
         if self.fd is not None:
             self.notifier.setEnabled(False);self.notifier.deleteLater();os.close(self.fd);self.fd=None
         changed=self.cfg['device']!=dev
-        if changed or self.connected:self.silence()
+        if changed or self.connected:
+            self.silence()
+            if self.playing and self.playback:self.playback.resume(self.audio,self.pos)
         self.cfg['device']=dev;self.raw=Raw();self.connected=None
         if dev and self.win_input:
             if self.win_input.open(dev):self.connected=dev
@@ -482,13 +614,13 @@ class Piano(QMainWindow):
             except OSError:pass
         if changed:self.saver.start(300)
     def scan_live(self,force=False):
-        if self.page!='studio' or self.kind!='free':return
+        if self.page!='studio' or (self.kind!='free' and not self.timed):return
         ports=self.devices();wanted=self.cfg['device']
         if self.connected and self.connected not in ports:self.connect_midi(wanted)
         if self.auto and not self.connected:
             if wanted in ports:self.connect_midi(wanted)
             elif len(ports)==1:self.connect_midi(ports[0])
-        if self.ports.view().isVisible():return
+        if self.kind!='free' or self.ports.view().isVisible():return
         state=(tuple(ports),self.connected,self.auto)
         if not force and state==self.port_state:return
         self.port_state=state;self.choices=['']+ports
@@ -506,37 +638,44 @@ class Piano(QMainWindow):
     def finish_key(self,key):
         now=time.monotonic()
         if key in self.strikes:
-            start,n,v=self.strikes.pop(key);self.trails.append((start,now,n,v))
+            start,n,v,color=self.strikes.pop(key);self.trails.append((start,now,n,v,color))
         if key in self.capture:
-            start,n,v=self.capture.pop(key);self.take.append((start,now,n,v,key[0] if isinstance(key,tuple) else 0))
+            start,n,v=self.capture.pop(key);self.take.append((start,now,n,v,key[0] if isinstance(key,tuple) else -1))
     def toggle_take(self):
         if self.recording:
             now=time.monotonic()
             for key,(start,n,v) in self.capture.items():
-                self.take.append((start,now,n,v,key[0] if isinstance(key,tuple) else 0))
+                self.take.append((start,now,n,v,key[0] if isinstance(key,tuple) else -1))
             self.controls.extend((now,ch,0) for ch in self.pedal)
+            if self.space_active:self.controls.append((now,-1,0))
             self.capture.clear()
             if self.take:
                 offset=min(x[0] for x in self.take)-1
-                rows=sorted((a-offset,b-offset,n,v,ch) for a,b,n,v,ch in self.take)
-                data=encode_take(rows,[(a-offset,ch,v) for a,ch,v in self.controls])
+                used={row[4] for row in self.take}
+                keyboard=next((i for i in range(16) if i!=9 and i not in used),0)
+                rows=sorted((a-offset,b-offset,n,v,keyboard if ch==-1 else ch) for a,b,n,v,ch in self.take)
+                data=encode_take(rows,[(a-offset,keyboard if ch==-1 else ch,v) for a,ch,v in self.controls if ch!=-1 or -1 in used])
                 name=datetime.datetime.now().strftime('ZK-%Y%m%d-%H%M%S-%f')
                 try:
                     self.recdir.mkdir(parents=True,exist_ok=True)
                     path=self.recdir/(name+'.mid')
                     with path.open('xb') as f:f.write(data)
                     self.library.append((name,midi(path)))
+                    self.latest_take=len(self.library)-1
                     self.info.setText('✓  '+name+'.mid')
                 except (OSError,ValueError):
+                    self.latest_take=None
                     self.library.append((name,[r[:4] for r in rows]))
                     self.info.setText(self.trm('failed'))
             self.take=[];self.rec.setText('●  '+self.trm('record'))
         else:
             self.controls=[(time.monotonic(),ch,127) for ch in self.pedal]
+            if self.space_active:self.controls.append((time.monotonic(),-1,127))
             self.rec.setText('■  '+self.trm('finish'));self.info.setText('●')
         self.recording=not self.recording
         self.rec.setChecked(self.recording)
         if not self.recording:self.controls.clear()
+        self.take_video.setVisible(not self.recording and self.latest_take is not None)
     def read_midi(self,*args):
         try:
             data=os.read(self.fd,1024)
@@ -547,6 +686,14 @@ class Piano(QMainWindow):
         self.midi_bytes(data)
     def midi_bytes(self,data):
         if self.page!='studio' or QApplication.activeModalWidget():return
+        self._batch_chords=True
+        try:self._dispatch_midi(data)
+        finally:
+            self._batch_chords=False
+            if getattr(self,'_chord_pending',False):
+                self._chord_pending=False
+                self.show_chord()
+    def _dispatch_midi(self,data):
         for st,n,v in self.raw.feed(data):
             channel=st&15;id=(channel,n)
             if st>>4==9 and v:self.press(id,n,v)
@@ -556,14 +703,137 @@ class Piano(QMainWindow):
                 if self.recording:self.controls.append((time.monotonic(),channel,0))
                 for key in set(self.held) | self.sustained:
                     if isinstance(key,tuple) and key[0]==channel:self.release(key)
-                self.pedal.discard(channel)
+                self.pedal.discard(channel);self.sync_pedal()
+                self.room.send(net.PEDAL,0,127 if self.pedal or self.space_active else 0)
+                if self.audio:self.audio.cc(self.audio.s,16+channel,64,0);self.audio.quiet(self.audio.s,16+channel)
             elif n==64:
                 if self.recording:self.controls.append((time.monotonic(),channel,v))
+                if self.audio:self.audio.cc(self.audio.s,16+channel,64,v)
                 if v>=64:self.pedal.add(channel)
                 else:
                     self.pedal.discard(channel)
                     for key in list(self.sustained):
                         if key[0]==channel:self.release(key)
+                self.sync_pedal()
+                self.room.send(net.PEDAL,0,127 if self.pedal or self.space_active else 0)
+    def set_shift(self,value):
+        self.transpose=max(-12,min(12,value))
+        self.shift_reset.setText(f'{self.transpose:+d}' if self.transpose else '±0')
+        self.down_shift.setEnabled(self.transpose>-12)
+        self.up_shift.setEnabled(self.transpose<12)
+        self.setFocus()
+    def live_color(self,key):
+        pid=key[1] if isinstance(key,tuple) and key[0]=='peer' else self.room.me
+        profile=self.room.profiles.get(pid)
+        return net.COLORS[profile[1]] if profile else UNKNOWN
+    def room_update(self):
+        if self.room_button is None:return
+        r=self.room
+        self.chatbox.sync()
+        title=self.trm('multi')
+        if r.me is not None:
+            title=('↻  ' if r.message=='reconnecting' else '⚠  ' if r.message=='offlinehost' else '●  ')+(r.code if r.server else self.trm('player')+' '+str(r.me+1))+'   ·   '+str(len(r.players))+'/4'
+        elif r.message:title+='  !'
+        self.room_button.setText(title)
+        self.room_button.setToolTip(self.trm(r.message or 'multi')+' '+r.detail)
+    def room_dialog(self):
+        r=self.room;t=self.trm
+        d=QDialog(self);d.setWindowTitle(t('multi'));d.setMinimumWidth(420)
+        layout=QVBoxLayout(d);layout.setContentsMargins(22,20,22,20);layout.setSpacing(12)
+        layout.addWidget(label(t('multi'),'keyName'))
+        code=QLineEdit();code.setMaxLength(6);code.setPlaceholderText(t('roomcode'))
+        code.setValidator(QRegularExpressionValidator(QRegularExpression('[0-9]{0,6}'),code))
+        ip=QLineEdit();ip.setMaxLength(15);ip.setPlaceholderText(t('manualip'))
+        for field in (code,ip):field.setLayoutDirection(Qt.LeftToRight)
+        username=QLineEdit();username.setMaxLength(16);username.setPlaceholderText(t('username'))
+        username.setText(getattr(self,'nickname',''))
+        palette=QButtonGroup(d);swatches=box()
+        swatches.setLayoutDirection(Qt.LeftToRight)
+        for i,col in enumerate(net.COLORS):
+            chip=QPushButton();chip.setFixedSize(38,38);chip.setCheckable(True)
+            chip.setCursor(Qt.PointingHandCursor);chip.setAccessibleName(t('notecolor')+' '+str(i+1))
+            chip.setStyleSheet('QPushButton{background:'+col+';color:#141519;font-weight:bold;border:3px solid #22242a;border-radius:19px;padding:0} QPushButton:checked{border-color:white} QPushButton:disabled{background:#292c34;color:#999}')
+            chip.toggled.connect(lambda checked,b=chip:b.setText('✓' if checked else ''))
+            palette.addButton(chip,i);add(swatches,chip)
+        internet=QCheckBox('WebRTC  ·  '+t('internet'))
+        internet.setChecked(getattr(self,'online_mode',True))
+        def enter(host):
+            self.nickname=username.text().strip()
+            color=palette.checkedId()
+            self.online_mode=internet.isChecked()
+            if self.online_mode:r.internet(self.nickname,color,None if host else code.text())
+            elif host:r.host(self.nickname,color)
+            else:r.join(code.text(),ip.text().strip(),name=self.nickname,color=color)
+        create=btn(t('create'),lambda:enter(True),'main')
+        join=btn(t('join'),lambda:enter(False))
+        def reset_taken():
+            if r.taken:
+                r.taken=0;r.message='';refresh()
+        code.textEdited.connect(reset_taken);ip.textEdited.connect(reset_taken)
+        join.setDefault(True)
+        details=label(t('localnet'),'muted');details.setWordWrap(True);details.setMinimumHeight(details.heightForWidth(362)+6)
+        def network(online):
+            ip.setVisible(not online)
+            details.setText(t('webhint' if online else 'localnet'))
+            details.setMinimumHeight(details.heightForWidth(362)+6)
+            reset_taken()
+        internet.toggled.connect(network)
+        form=add(box(True),internet,username,label(t('notecolor'),'sub'),swatches,create,row(code,join),ip,details)
+        layout.addWidget(form)
+        network(internet.isChecked())
+        status=label('','sub');status.setWordWrap(True);layout.addWidget(status)
+        head=label('','keyName');head.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(head)
+        people=[]
+        for pid in range(net.LIMIT):
+            who=label('');kick=btn(t('kick'),lambda i=pid:r.kick(i),'record')
+            line=row(who,None,kick);layout.addWidget(line);people.append((line,who,kick))
+        leave=btn(t('leave'),r.leave,'quiet')
+        layout.addWidget(row(leave,None,btn(t('back'),d.accept)))
+        def refresh():
+            form.setVisible(not r.code)
+            for i,b in enumerate(palette.buttons()):
+                busy=bool(r.taken & (1<<i))
+                if busy and b.isChecked():
+                    palette.setExclusive(False);b.setChecked(False);palette.setExclusive(True)
+                b.setEnabled(not busy);b.setText('×' if busy else '✓' if b.isChecked() else '')
+            status.setVisible(bool(r.message));status.setText((t(r.message)+' '+r.detail).strip() if r.message else '')
+            status.setMinimumHeight(max(0,status.heightForWidth(362)+4))
+            head.setVisible(r.me==0)
+            if r.me==0:head.setText(t('roomcode')+'    '+r.code+('' if r.rtc else '    '+', '.join(net.addresses())))
+            for i,(line,who,kick) in enumerate(people):
+                line.setVisible(i in r.players)
+                if i in r.profiles:
+                    name,color=r.profiles[i]
+                    who.setStyleSheet('font-weight:bold;color:'+net.COLORS[color])
+                    who.setText(('♛   ' if not i else '●   ')+name+('   ·   '+t('you') if i==r.me else ''))
+                kick.setVisible(bool(i and r.server))
+            leave.setVisible(bool(r.code));leave.setText(t('cancel' if r.me is None else 'leave'))
+            QTimer.singleShot(0,d.adjustSize)
+        r.changed.connect(refresh)
+        refresh();d.exec_();r.changed.disconnect(refresh);d.deleteLater();self.setFocus()
+    def remote_note(self,pid,action,n,v):
+        if self.page!='studio' or self.kind!='free':return
+        channel=3+pid
+        key=('peer',pid,n)
+        if action==net.CLEAR:
+            for k in list(self.held):
+                if isinstance(k,tuple) and k[:2]==('peer',pid):self.release(k)
+            if self.audio:
+                self.audio.cc(self.audio.s,channel,64,0)
+                self.audio.quiet(self.audio.s,channel)
+        elif action==net.PEDAL:
+            if self.audio:self.audio.cc(self.audio.s,channel,64,v)
+        elif action==net.OFF:self.release(key)
+        elif action==net.ON:self.press(key,n,v,True)
+    def toggle_pedal(self):
+        self.pedal_latch=not self.pedal_latch
+        self.sync_pedal()
+    def sync_pedal(self):
+        if self.playback is None:return
+        down=self.pedal_latch or bool(self.pedal)
+        self.playback.manual_pedal(self.audio,down)
+        if self.pedal_button is not None:self.pedal_button.setChecked(down)
     def studio(self,kind,resume=False):
         oldpos=self.pos;w=self.pagebox('studio');w.layout().setContentsMargins(0,0,0,0);w.layout().setSpacing(0)
         t=self.trm;self.kind=kind;self.ear=kind=='ear';self.timed=kind in ('listen','practice','accuracy')
@@ -579,12 +849,19 @@ class Piano(QMainWindow):
         self.clickbtn=btn('♩ '+str(self.cfg['bpm']),self.toggle_click)
         self.clickbtn.setToolTip(t('metro'))
         if self.ear:self.clickbtn.hide()
-        self.status=row(12,self.info,self.chordname,8,self.octave,12,self.score,self.clickbtn,12)
+        self.audio_status=label('','sub')
+        if self.cfg['qwerty88']:self.octave.hide()
+        self.status=row(12,self.info,self.chordname,8,self.octave,12,self.audio_status,self.score,self.clickbtn,12)
         self.status.setFixedHeight(45);add(w,self.status)
         self.bottom=box(True);self.bottom.setObjectName("transport");self.bottom.layout().setContentsMargins(12,2,12,10);add(w,self.bottom)
         self.rows=[];self.ends=[];self.times=[];self.pos=0;self.pts=0;self.total=0;self.lastmove=time.monotonic()
         if self.timed:
             original=self.library[self.song][1]
+            self.playback=SongPlayback(original)
+            if not self.playback.automatic:
+                self.pedal_button=btn(t('pedal'),self.toggle_pedal,'tone')
+                self.pedal_button.setCheckable(True)
+                self.status.layout().insertWidget(self.status.layout().count()-2,self.pedal_button)
             if self.song not in self.key_choices:
                 source=getattr(original,"key_signature",None)
                 if source is None:source=detect(original)
@@ -628,11 +905,35 @@ class Piano(QMainWindow):
             add(self.bottom,row(None,btn(t('again'),self.replay),btn(t('next')+'  →',self.new_question,'main'),None))
             if not resume:self.new_question()
         else:
-            self.info.setText('A S D F G H J K      /      W E T Y U      /      ← →')
+            self.info.setText((LAYOUT_NAMES[self.cfg['keymap']] if self.cfg['keymap'] else '1 … m  ·  Shift  ·  Ctrl') if self.cfg['qwerty88'] else 'A S D F G H J K      /      W E T Y U      /      ← →')
+            self.space_button=btn('␣  '+t('pedal'),lambda:self.space_pedal(not self.space_active),'tone')
+            self.space_button.setCheckable(True);self.space_button.setFocusPolicy(Qt.NoFocus)
+            self.space_button.setToolTip(t('spacepedal')+' · '+t('togglespace' if self.cfg['toggle_space'] else 'holdspace'))
+            self.status.layout().insertWidget(self.status.layout().count()-2,self.space_button)
+            self.notebook=None
+            self.sheet_button=btn('♫  '+t('sheets'),self.show_sheets,'quiet')
+            self.sheet_button.setCheckable(True)
+            self.topbar.layout().insertWidget(3,self.sheet_button)
+            self.chatbox=Chat(self)
+            self.room_button=btn(t('multi'),self.room_dialog,'main')
+            self.topbar.layout().insertWidget(3,self.room_button)
+            self.down_shift=btn('−',lambda:self.set_shift(self.transpose-1),'tone')
+            self.up_shift=btn('+',lambda:self.set_shift(self.transpose+1),'tone')
+            self.shift_reset=btn('±0',lambda:self.set_shift(0),'tone')
+            self.shift_reset.setToolTip(t('reset'))
+            shift=row(self.down_shift,self.shift_reset,self.up_shift)
+            shift.setLayoutDirection(Qt.LeftToRight)
+            shift.layout().setSpacing(3)
+            self.status.layout().insertWidget(4,row(label(t('shift'),'muted'),shift))
+            self.set_shift(self.transpose)
             self.indicator=label('','sub');self.ports=combo([],0,lambda i:self.choose_input(self.choices[i]));self.ports.setMaximumWidth(205)
             self.port_state=None;self.rec=btn('●  '+t('record'),self.toggle_take,'record');self.rec.setCheckable(True)
-            add(self.bottom,row(label(t('device'),'muted'),self.ports,self.indicator,None,self.rec,btn(t('library'),self.listing)))
+            self.take_video=btn('↓  MP4',lambda:export_mp4(self,self.latest_take,True),'main')
+            self.take_video.setToolTip(t('mp4'))
+            self.take_video.setVisible(self.latest_take is not None)
+            add(self.bottom,row(label(t('device'),'muted'),self.ports,self.indicator,None,self.rec,self.take_video,btn(t('library'),self.listing)))
             self.scan_live(True)
+        if self.timed:self.scan_live(True)
         if not self.audio:self.info.setText(t('audio'))
         self.timer.start(16);self.setFocus()
     def change_key(self,source,target):
@@ -644,7 +945,13 @@ class Piano(QMainWindow):
         if source is None:source=detect(original)
         self.change_key(source,source)
     def export_button(self,original):
-        b=btn('↓  '+self.trm('exportmidi'),self.export_midi,'main');b.setEnabled(hasattr(original,'original_bytes'));return b
+        b=btn('↓  '+self.trm('exportmidi'),self.export_midi,'main')
+        if not hasattr(original,'original_bytes'):
+            b.setEnabled(False)
+            return b
+        video=btn('↓  MP4',lambda:export_mp4(self,self.song))
+        video.setToolTip(self.trm('mp4'))
+        return row(b,video)
     def export_midi(self):
         original=self.library[self.song][1]
         if not hasattr(original,'original_bytes'):return
@@ -653,7 +960,9 @@ class Piano(QMainWindow):
         if not path:return
         if not path.lower().endswith('.mid'):path+='.mid'
         try:
-            data=export_key(original.original_bytes,source,target)
+            name=self.library[self.song][0]
+            raw=recording_export(original) if isinstance(name,str) and re.fullmatch(r'ZK-\d{8}-\d{6}-\d{6}(?:\.mid)?',name) else original.original_bytes
+            data=export_key(raw,source,target)
             
             with open(path,'xb') as f:f.write(data)
         except Exception:self.alert('failed');return
@@ -669,6 +978,9 @@ class Piano(QMainWindow):
     def key_hand(self,n):
         return self.wait_hands.get(n,self.held_hands.get(n,self.play_hands.get(n,UNKNOWN)))
     def show_chord(self):
+        if getattr(self,'_batch_chords',False):
+            self._chord_pending=True
+            return
         notes=tuple(sorted(set(self.held.values())|set(self.active)))
         if getattr(self,'_chord_state',None)==(self.chordname,notes):return
         self._chord_state=(self.chordname,notes)
@@ -690,7 +1002,7 @@ class Piano(QMainWindow):
         if not self.audio:self.alert('audio');return
         try:
             if path and (Path(path).suffix.lower()!='.sf2' or not Path(path).is_file()):raise ValueError()
-            switch_font(self.audio,path or DEFAULT_FONT)
+            self.silence();switch_font(self.audio,path or DEFAULT_FONT)
             self.change('font',path);self.font_error=False
             if self.page=='settings':self.settings()
         except Exception:self.alert('error')
@@ -754,6 +1066,7 @@ class Piano(QMainWindow):
         if not self.playing and self.pos>=self.end:self.seek(0)
         self.playing=not self.playing;self.prev=time.monotonic();self.reveal()
         if not self.playing:self.silence()
+        else:self.playback.resume(self.audio,self.pos)
         self.playbtn.setIcon(playback_icon(self.playing,self.cfg['accent']))
         self.playbtn.setText(self.trm('pause' if self.playing else 'play'))
         self.info.setText(self.prompt() if self.wait else self.trm(self.kind if self.playing else 'pause'))
@@ -761,29 +1074,68 @@ class Piano(QMainWindow):
     def reveal(self):
         self.lastmove=time.monotonic()
         if self.rest and not self.visual:self.topbar.show();self.bottom.show();self.rest=False
+    def space_pedal(self,down):
+        if self.space_active==down:return
+        self.space_active=down
+        self.space_button.setChecked(down)
+        value=127 if down else 0
+        if self.audio:self.audio.cc(self.audio.s,1,64,value)
+        if self.recording:self.controls.append((time.monotonic(),-1,value))
+        self.room.send(net.PEDAL,0,127 if down or self.pedal else 0)
     def silence(self):
+        self.pending_keys.clear();self.keys_down.clear()
+        if self.space_active:self.space_pedal(False)
+        if self.room.me is not None:
+            self.room.send(net.CLEAR)
+            if self.recording:self.controls.extend((time.monotonic(),ch,0) for ch in self.pedal)
+            for key in list(self.held):
+                if self.live_channel(key) not in (3,4,5,6):
+                    self.finish_key(key)
+                    self.held.pop(key)
+            self.pedal.clear();self.sustained.clear()
+            self.held_hands={n:UNKNOWN for n in self.held.values()}
+            if self.audio:
+                for ch in (1,*range(16,32)):
+                    self.audio.cc(self.audio.s,ch,64,0)
+                    self.audio.quiet(self.audio.s,ch)
+            self.show_chord();self.stage.update()
+            return
+        self.pedal_latch=False
+        if self.playback:self.playback.reset()
+        if self.pedal_button is not None:self.pedal_button.setChecked(False)
         if self.recording:self.controls.extend((time.monotonic(),ch,0) for ch in self.pedal)
         for key in set(self.strikes) | set(self.capture):self.finish_key(key)
         self.trails.clear()
         if self.page=='studio' and hasattr(self,'chordname'):self.chordname.clear()
         self.held_hands={};self.play_hands={};self.held.clear();self.active.clear();self.sounding.clear();self.pedal.clear();self.sustained.clear();self.ring=0
-        if self.audio:self.audio.quiet(self.audio.s,-1)
+        if hasattr(self,'audio_test_timer'):self.audio_test_timer.stop()
+        if self.audio:
+            for ch in range(16,32):self.audio.cc(self.audio.s,ch,64,0)
+            self.audio.quiet(self.audio.s,-1)
         if self.stage:self.stage.update()
     def stop(self):
         self.playing=False
         if self.page=='studio' and self.timed and hasattr(self,'playbtn'):
             self.playbtn.setIcon(playback_icon(False,self.cfg['accent']));self.playbtn.setText(self.trm('play'));self.reveal()
         self.silence()
-    def press(self,id,n,v=93):
+    def press(self,id,n,v=93,remote=False):
+        if self.page=='studio' and self.kind=='free' and not remote:
+            n+=self.transpose
+            if not 21<=n<=108:
+                self.release(id)
+                return
         if self.page!='studio' or not 21<=n<=108:return
-        self.usage.key();self.release(id);self.held[id]=n;self.held_hands[n]=self.wait_hands.get(n,UNKNOWN);self.show_chord()
+        if not remote:self.usage.key()
+        self.release(id);self.sustained.discard(id);self.held[id]=n;self.held_hands[n]=self.wait_hands.get(n,UNKNOWN);self.show_chord()
         if self.kind=='free':
-            self.strikes[id]=(time.monotonic(),n,v)
-            if self.recording:self.capture[id]=self.strikes[id]
+            self.strikes[id]=(time.monotonic(),n,v,self.live_color(id))
+            if not remote:
+                if self.recording:self.capture[id]=self.strikes[id][:3]
+                self.room.send(net.ON,n,v)
             if not 48<=n<=84:self.stage.force_wide=True
         if self.audio:
             if self.ring:self.audio.off(self.audio.s,2,self.target);self.ring=0
-            self.audio.on(self.audio.s,1,n,v)
+            self.audio.on(self.audio.s,self.live_channel(id),n,v)
         if self.ear and self.answer is None and self.audio:
             self.usage.pending['ears']+=1;self.usage.pending['earhits']+=int(n==self.target)
             self.answer=n;self.total+=1;self.pts+=int(n==self.target)
@@ -803,8 +1155,11 @@ class Piano(QMainWindow):
             self.prev=time.monotonic();self.sync()
         elif not self.ear and not self.playing:self.info.setText('  +  '.join(note(k) for k in sorted(set(self.held.values()))))
         if self.cfg['particles'] or self.visual:
-            if len(self.stage.fx)<140:self.stage.fx.append((time.monotonic(),n,self.key_hand(n)))
+            if len(self.stage.fx)<140:self.stage.fx.append((time.monotonic(),n,self.live_color(id) if self.kind=='free' else self.key_hand(n)))
         self.stage.update()
+    def live_channel(self,id):
+        if isinstance(id,tuple) and id[0]=='peer':return 3+id[1]
+        return 16+id[0] if isinstance(id,tuple) and len(id)==2 and isinstance(id[0],int) and 0<=id[0]<16 else (16 if self.playback else 1)
     def release(self,id,pedal_down=False):
         
         n=self.held.pop(id,None)
@@ -817,13 +1172,19 @@ class Piano(QMainWindow):
         elif id in self.sustained and not pedal_down:
             self.sustained.remove(id)
             self.finish_key(id)
-            n=id[1]
+            return
         else:return
-        if self.audio and n not in self.held.values() and not any(k[1]==n for k in self.sustained):
-            self.audio.off(self.audio.s,1,n)
+        channel=self.live_channel(id)
+        if self.room.me is not None and channel not in (3,4,5,6):
+            if not any(p==n and self.live_channel(k) not in (3,4,5,6) for k,p in self.held.items()):
+                self.room.send(net.OFF,n)
+        if self.audio and not any(pitch==n and self.live_channel(key)==channel for key,pitch in self.held.items()):
+            self.audio.off(self.audio.s,channel,n)
     def tick(self):
         if not self.stage:return
-        if self.page=='settings':self.stage.update();return
+        if self.page=='settings':self.refresh_audio_meter();self.stage.update();return
+        if getattr(self,'audio_status',None) and time.monotonic()-getattr(self,'last_audio_meter',0)>.12:
+            self.last_audio_meter=time.monotonic();self.refresh_audio_meter()
         now=time.monotonic()
         if self.metronome and now>=self.nextclick:
             beat=self.beat%self.cfg['meter'];v=self.cfg['click']
@@ -845,7 +1206,6 @@ class Piano(QMainWindow):
         self.pos+=max(0,now-self.prev)*self.cfg['tempo']/100;self.prev=now
         for n,b in list(self.sounding.items()):
             if b<=self.pos:
-                if self.audio:self.audio.off(self.audio.s,0,n)
                 del self.sounding[n]
         for n,b in list(self.active.items()):
             if b<=self.pos:
@@ -860,16 +1220,17 @@ class Piano(QMainWindow):
                         _,end,key,vel,part=self.rows[self.idx];self.idx+=1
                         if self.mine(part):self.wait.add(key);self.wait_hands[key]=part
                         else:
-                            if self.audio:self.audio.on(self.audio.s,0,key,vel)
+                            self.playback.strike(self.audio,self.idx-1,self.rows[self.idx-1])
                             self.sounding[key]=self.sound_ends[self.idx-1] if self.sound_ends else end
                             self.active[key]=end;self.play_hands[key]=part
                     self.info.setText(self.prompt());break
                 continue
             if b>self.pos:
-                if self.audio:self.audio.on(self.audio.s,0,n,v)
+                self.playback.strike(self.audio,self.idx-1,self.rows[self.idx-1])
                 self.sounding[n]=self.sound_ends[self.idx-1] if self.sound_ends else b
                 self.active[n]=b;self.play_hands[n]=h
                 if self.cfg['particles'] and len(self.stage.fx)<140:self.stage.fx.append((now,n,h))
+        self.playback.advance(self.audio,self.pos)
         if self.kind=='accuracy':
             self.usage.pending['attempts']+=self.judge.advance(self.pos,self.cfg['tempo']/100)
         if self.pos>=self.end:
@@ -877,7 +1238,43 @@ class Piano(QMainWindow):
             if self.loop:self.seek(0);self.toggle()
             else:self.stop();self.pos=self.end;self.info.setText(self.trm('done'))
         self.show_chord();self.sync();self.stage.update()
+    def eventFilter(self,obj,e):
+        if e.type() not in (QEvent.KeyPress,QEvent.KeyRelease,QEvent.ShortcutOverride) or self.page!='studio' or (obj is self and e.type()!=QEvent.ShortcutOverride):
+            return False
+        if not isinstance(obj,QWidget) or obj.window() is not self or QApplication.activeModalWidget() or QApplication.activePopupWidget():
+            return False
+        if isinstance(obj,(QLineEdit,QTextEdit,QPlainTextEdit)) and not obj.isReadOnly():return False
+        code=e.key()
+        if code==Qt.Key_Space or (self.cfg['qwerty88'] and piano_key(e,self.cfg['keymap'])[1] is not None) or code in LEGACY_KEYS or -e.nativeScanCode() in self.keys_down:
+            if e.type()==QEvent.ShortcutOverride:e.accept();return True
+            if e.type()==QEvent.KeyPress:self.keyPressEvent(e)
+            else:self.keyReleaseEvent(e)
+            return True
+        return False
     def keyPressEvent(self,e):
+        if self.room_button is not None and self.chatbox.entry.hasFocus():return
+        if self.room.me is not None and e.key() in (Qt.Key_Return,Qt.Key_Enter):
+            if self.chatbox.mini:self.chatbox.collapse()
+            self.chatbox.entry.setFocus();return
+        if self.page=='studio':
+            identity,n=piano_key(e,self.cfg['keymap'])
+            if not self.cfg['qwerty88']:
+                n=self.base+LEGACY_KEYS[e.key()] if e.key() in LEGACY_KEYS else None
+            if e.key()==Qt.Key_Space and self.kind=='free':identity=Qt.Key_Space
+            pending=self.pending_keys.pop(identity,None)
+            if pending is not None:
+                if e.isAutoRepeat() or pending[0]==e.timestamp():return
+                self.finish_keyboard(identity)
+            if e.isAutoRepeat() or identity in self.keys_down:return
+            if identity==Qt.Key_Space and self.kind=='free':
+                self.keys_down.add(identity)
+                self.space_pedal(not self.space_active if self.cfg['toggle_space'] else True)
+                return
+            if n is not None:
+                self.keys_down.add(identity)
+                self.press(identity,n)
+                if self.trace_keys:print('ZK DOWN',n,'held',len(self.keys_down-{Qt.Key_Space}),flush=True)
+                return
         if e.isAutoRepeat():return
         if e.key()==Qt.Key_F11:
             if self.visual:self.show_visual()
@@ -891,18 +1288,37 @@ class Piano(QMainWindow):
         elif e.key()==Qt.Key_Space:
             if self.ear:self.replay()
             else:self.toggle()
-        elif e.key() in (Qt.Key_Left,Qt.Key_Right):
+        elif not self.cfg['qwerty88'] and e.key() in (Qt.Key_Left,Qt.Key_Right):
             self.base=max(12,min(108,self.base+(12 if e.key()==Qt.Key_Right else -12)))
             self.octave.setText(self.trm('oct')+'  '+str(self.base//12-1))
             if self.base<48 or self.base>72:self.stage.force_wide=True
             self.stage.update()
-        elif e.key()<128 and chr(e.key()) in 'AWSEDFTGYHUJK':self.press(e.key(),self.base+'AWSEDFTGYHUJK'.index(chr(e.key())))
+    def finish_keyboard(self,identity):
+        self.keys_down.discard(identity)
+        if identity==Qt.Key_Space:
+            if not self.cfg['toggle_space']:self.space_pedal(False)
+        else:
+            if self.trace_keys:print('ZK UP',self.held.get(identity),'held',len(self.keys_down-{Qt.Key_Space}),flush=True)
+            self.release(identity)
     def keyReleaseEvent(self,e):
-        if not e.isAutoRepeat():self.release(e.key())
+        if e.isAutoRepeat():return
+        identity=Qt.Key_Space if e.key()==Qt.Key_Space else piano_key(e,self.cfg['keymap'])[0]
+        if identity not in self.keys_down:return
+        if self.detect_repeat or not (sys.platform.startswith('linux') and e.nativeScanCode() and e.timestamp()):
+            self.finish_keyboard(identity)
+            return
+        token=(e.timestamp(),identity)
+        self.pending_keys[identity]=token
+        def finish():
+            if self.pending_keys.get(identity) is token:
+                del self.pending_keys[identity]
+                self.finish_keyboard(identity)
+        QTimer.singleShot(5,Qt.PreciseTimer,finish)
     def changeEvent(self,e):
         if e.type()==QEvent.ActivationChange and not self.isActiveWindow() and getattr(self,'page','')=='studio':self.stop()
         super().changeEvent(e)
     def closeEvent(self,e):
+        self.room.leave()
         if self.recording:self.toggle_take()
         self.pulse.stop();self.usage.flush()
         if self.usage.db:self.usage.db.close()
@@ -914,13 +1330,25 @@ class Piano(QMainWindow):
 
 if __name__=='__main__':
     import sys
+    if sys.argv[1:]==['--version']:
+        print('ZedyKeys '+VERSION)
+        sys.exit(0)
+    QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
-    app=QApplication(sys.argv);app.setApplicationName('ZedyKeys');app.setStyle('Fusion')
+    app=QApplication(sys.argv);app.setApplicationName('ZedyKeys');app.setApplicationVersion(VERSION);app.setStyle('Fusion')
     if WINDOWS or BUNDLED:
         for path in (WIN_DIR/'fonts').glob('*.ttf'):
             QFontDatabase.addApplicationFont(str(path))
+    if len(sys.argv)==3 and sys.argv[1]=='--render-mp4':
+        render_movie(Path(sys.argv[2]),decode)
+        sys.exit(0)
+    if sys.argv[1:]==['--check-online']:
+        from online import check_connection
+        sys.exit(check_connection(app))
     if sys.argv[1:]==['--self-test']:
         import tempfile
+        from PyQt5.QtWebEngineWidgets import QWebEngineView
+        assert (ROOT/'rtc.js').is_file()
         with tempfile.TemporaryDirectory() as work:
             FILE=Path(work)/'settings.json'
             piano=Piano(True)

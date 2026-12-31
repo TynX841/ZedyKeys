@@ -18,3 +18,9 @@ settings.json
 !packaging/windows/sound/TimGM6mb.sf2
 packaging/windows/runtime/
 *.spec
+
+src/zedykeys/libzedy_audio.so
+src/zedykeys/zedy_audio.dll
+*.obj
+*.lib
+*.exp

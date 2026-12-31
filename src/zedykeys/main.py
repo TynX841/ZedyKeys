@@ -1335,6 +1335,7 @@ if __name__=='__main__':
         sys.exit(0)
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
+    from PyQt5.QtWebEngineWidgets import QWebEngineView
     app=QApplication(sys.argv);app.setApplicationName('ZedyKeys');app.setApplicationVersion(VERSION);app.setStyle('Fusion')
     if WINDOWS or BUNDLED:
         for path in (WIN_DIR/'fonts').glob('*.ttf'):
@@ -1347,7 +1348,6 @@ if __name__=='__main__':
         sys.exit(check_connection(app))
     if sys.argv[1:]==['--self-test']:
         import tempfile
-        from PyQt5.QtWebEngineWidgets import QWebEngineView
         assert (ROOT/'rtc.js').is_file()
         with tempfile.TemporaryDirectory() as work:
             FILE=Path(work)/'settings.json'

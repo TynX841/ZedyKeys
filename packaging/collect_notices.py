@@ -22,5 +22,5 @@ for dist in distributions():
             target=folder.joinpath(*entry.parts[1:])
             target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(source,target)
-    (folder/'METADATA.txt').write_text(str(dist.metadata),encoding='utf-8')
+    (folder/'METADATA.txt').write_text(dist.read_text('METADATA') or dist.read_text('PKG-INFO') or '',encoding='utf-8')
 (out/'versions.txt').write_text('\n'.join(sorted(packages))+'\n',encoding='utf-8')
